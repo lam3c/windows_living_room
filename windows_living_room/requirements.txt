@@ -1,0 +1,2 @@
+PySide>=6.7
+pygame>=2.5
