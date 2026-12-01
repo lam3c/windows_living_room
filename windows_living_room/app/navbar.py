@@ -1,155 +1,486 @@
-"""Top navigation bar, drawn as an overlay on top of the page (Google TV style)."""
+
+"""Top navigation bar with mouse and keyboard interaction."""
+
 import math
 import time
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, QVariantAnimation
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPen
+from PySide6.QtCore import (
+    QPointF,
+    QRectF,
+    Qt,
+    QTimer,
+    QVariantAnimation,
+    Signal,
+)
+
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QFontMetrics,
+    QLinearGradient,
+    QPainter,
+    QPen,
+)
+
 from PySide6.QtWidgets import QWidget
 
 from . import theme
 from .theme import S, font
 
-TABS = ["For you", "Movies", "Series", "Live", "Music", "Games", "Apps", "Library"]
-# focus order: 0 = search, 1..8 = tabs, 9 = settings, 10 = profile
-SEARCH, SETTINGS, PROFILE = 0, len(TABS) + 1, len(TABS) + 2
+
+TABS = [
+    "For you",
+    "Movies",
+    "Series",
+    "Live",
+    "Music",
+    "Games",
+    "Apps",
+    "Library",
+]
+
+SEARCH = 0
+SETTINGS = len(TABS) + 1
+PROFILE = len(TABS) + 2
 COUNT = len(TABS) + 3
 
 
 class NavBar(QWidget):
+
+    activated = Signal(int)
+
     def __init__(self, parent=None):
         super().__init__(parent)
+
         self.setFixedHeight(S(96))
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.index = 1          # focused entry
-        self.selected = 0       # shown tab (0..len(TABS)-1)
+        self.setMouseTracking(True)
+
+        self.index = 1
+        self.selected = 0
         self.focused = False
-        self.bg = 0.0           # 0 = transparent over hero, 1 = solid
+        self.bg = 0.0
         self._t = 0.0
+        self._pressed_index = None
+
         self._anim = QVariantAnimation(self)
         self._anim.setDuration(140)
         self._anim.valueChanged.connect(self._on_t)
-        self._clock = QTimer(self, interval=20000)
+
+        self._clock = QTimer(self)
+        self._clock.setInterval(20000)
         self._clock.timeout.connect(self.update)
         self._clock.start()
 
-    def _on_t(self, v):
-        self._t = float(v)
+    def _on_t(self, value):
+        self._t = float(value)
         self.update()
 
-    def set_bg(self, v: float) -> None:
-        v = max(0.0, min(1.0, v))
-        if abs(v - self.bg) > 0.01:
-            self.bg = v
+    def set_bg(self, value: float) -> None:
+        value = max(0.0, min(1.0, value))
+
+        if abs(value - self.bg) > 0.01:
+            self.bg = value
             self.update()
 
     def set_focused(self, on: bool) -> None:
         if on == self.focused:
             return
+
         self.focused = on
+
         self._anim.stop()
         self._anim.setStartValue(self._t)
         self._anim.setEndValue(1.0 if on else 0.0)
         self._anim.start()
 
     def move(self, delta: int) -> None:
-        self.index = max(0, min(COUNT - 1, self.index + delta))
+        self.index = max(
+            0,
+            min(COUNT - 1, self.index + delta),
+        )
+
         if 1 <= self.index <= len(TABS):
             self.selected = self.index - 1
+
         self.update()
 
-    # layout ---------------------------------------------------------------
+    def _hit_test(self, position):
+        for index, rect in self._rects().items():
+            if rect.contains(position):
+                return index
+
+        return None
+
+    def mouseMoveEvent(self, event):
+        index = self._hit_test(event.position())
+
+        if index is not None:
+            if index != self.index:
+                self.index = index
+                self.update()
+
+            self.set_focused(True)
+        else:
+            self.set_focused(False)
+
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event):
+        self.set_focused(False)
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._pressed_index = self._hit_test(
+                event.position()
+            )
+            event.accept()
+            return
+
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            released_index = self._hit_test(
+                event.position()
+            )
+
+            if (
+                released_index is not None
+                and released_index == self._pressed_index
+            ):
+                self.index = released_index
+                self.update()
+                self.activated.emit(released_index)
+
+            self._pressed_index = None
+            event.accept()
+            return
+
+        super().mouseReleaseEvent(event)
+
+    # Layout
+
     def _rects(self):
-        d = S(52)
-        y = (self.height() - d) / 2
-        rects = {SEARCH: QRectF(S(80), y, d, d)}
-        fm = QFontMetrics(font(21, QFont.Weight.DemiBold))
-        x = S(80) + d + S(22)
+
+        diameter = S(52)
+        y = (self.height() - diameter) / 2
+
+        rects = {
+            SEARCH: QRectF(
+                S(80),
+                y,
+                diameter,
+                diameter,
+            )
+        }
+
+        fm = QFontMetrics(
+            font(21)
+        )
+
+        x = S(80) + diameter + S(22)
+
         for i, name in enumerate(TABS):
-            w = fm.horizontalAdvance(name) + S(52)
-            rects[i + 1] = QRectF(x, y, w, d)
-            x += w + S(4)
-        rects[PROFILE] = QRectF(self.width() - S(80) - d, y, d, d)
-        rects[SETTINGS] = QRectF(rects[PROFILE].left() - S(14) - d, y, d, d)
+
+            width = fm.horizontalAdvance(name) + S(52)
+
+            rects[i + 1] = QRectF(
+                x,
+                y,
+                width,
+                diameter,
+            )
+
+            x += width + S(4)
+
+        rects[PROFILE] = QRectF(
+            self.width() - S(80) - diameter,
+            y,
+            diameter,
+            diameter,
+        )
+
+        rects[SETTINGS] = QRectF(
+            rects[PROFILE].left() - S(14) - diameter,
+            y,
+            diameter,
+            diameter,
+        )
+
         return rects
 
-    def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+    # Painting
 
-        grad = QLinearGradient(0, 0, 0, self.height())
-        grad.setColorAt(0.0, QColor(11, 12, 15, int(150 + 105 * self.bg)))
-        grad.setColorAt(0.8, QColor(11, 12, 15, int(250 * self.bg)))
-        grad.setColorAt(1.0, QColor(11, 12, 15, int(250 * self.bg)))
-        p.fillRect(self.rect(), grad)
+    def paintEvent(self, event):
+
+        painter = QPainter(self)
+
+        painter.setRenderHint(
+            QPainter.RenderHint.Antialiasing
+        )
+
+        painter.setRenderHint(
+            QPainter.RenderHint.TextAntialiasing
+        )
+
+        gradient = QLinearGradient(
+            0,
+            0,
+            0,
+            self.height(),
+        )
+
+        gradient.setColorAt(
+            0.0,
+            QColor(
+                11,
+                12,
+                15,
+                int(150 + 105 * self.bg),
+            ),
+        )
+
+        gradient.setColorAt(
+            0.8,
+            QColor(
+                11,
+                12,
+                15,
+                int(250 * self.bg),
+            ),
+        )
+
+        gradient.setColorAt(
+            1.0,
+            QColor(
+                11,
+                12,
+                15,
+                int(250 * self.bg),
+            ),
+        )
+
+        painter.fillRect(self.rect(), gradient)
 
         rects = self._rects()
-        for i, r in rects.items():
-            is_focus = self.focused and i == self.index
-            is_sel = 1 <= i <= len(TABS) and (i - 1) == self.selected
-            fg = QColor(15, 15, 20) if is_focus else (
-                theme.TEXT if (is_sel or i in (SEARCH, SETTINGS)) else QColor(170, 176, 188))
+
+        for index, rect in rects.items():
+
+            is_focus = (
+                self.focused
+                and index == self.index
+            )
+
+            is_selected = (
+                1 <= index <= len(TABS)
+                and index - 1 == self.selected
+            )
+
+            fg = (
+                QColor(15, 15, 20)
+                if is_focus
+                else (
+                    theme.TEXT
+                    if (
+                        is_selected
+                        or index in (SEARCH, SETTINGS)
+                    )
+                    else QColor(170, 176, 188)
+                )
+            )
+
             if is_focus:
-                c = QColor(255, 255, 255, int(240 * self._t))
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(c)
-                p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
-            elif is_sel:
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QColor(255, 255, 255, 38))
-                p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
 
-            if i == SEARCH:
-                self._icon_search(p, r, fg)
-            elif i == SETTINGS:
-                self._icon_gear(p, r, fg)
-            elif i == PROFILE:
-                self._avatar(p, r, is_focus)
+                color = QColor(255, 255, 255, int(240 * self._t))
+
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(color)
+
+                painter.drawRoundedRect(
+                    rect,
+                    rect.height() / 2,
+                    rect.height() / 2,
+                )
+
+            elif is_selected:
+
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(
+                    QColor(255, 255, 255, 38)
+                )
+
+                painter.drawRoundedRect(
+                    rect,
+                    rect.height() / 2,
+                    rect.height() / 2,
+                )
+
+            if index == SEARCH:
+                self._icon_search(painter, rect, fg)
+
+            elif index == SETTINGS:
+                self._icon_gear(painter, rect, fg)
+
+            elif index == PROFILE:
+                self._avatar(
+                    painter,
+                    rect,
+                    is_focus,
+                )
+
             else:
-                p.setPen(fg)
-                p.setFont(font(21, QFont.Weight.DemiBold if (is_sel or is_focus) else QFont.Weight.Medium))
-                p.drawText(r, int(Qt.AlignmentFlag.AlignCenter), TABS[i - 1])
 
-        # clock
-        p.setPen(QColor(215, 219, 227))
-        p.setFont(font(22, QFont.Weight.DemiBold))
-        txt = time.strftime("%H:%M")
-        cr = QRectF(rects[SETTINGS].left() - S(130), rects[SETTINGS].top(), S(110), rects[SETTINGS].height())
-        p.drawText(cr, int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter), txt)
+                painter.setPen(fg)
 
-    # icons ----------------------------------------------------------------
-    def _icon_search(self, p, r, fg):
-        c = r.center()
-        rad = r.width() * 0.17
-        pen = QPen(fg, max(2, S(3)), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
-        p.setPen(pen)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        o = QPointF(c.x() - rad * 0.3, c.y() - rad * 0.3)
-        p.drawEllipse(o, rad, rad)
-        p.drawLine(QPointF(o.x() + rad * 0.72, o.y() + rad * 0.72),
-                   QPointF(o.x() + rad * 1.65, o.y() + rad * 1.65))
+                painter.setFont(
+                    font(
+                        21,
+                        QFont.Weight.DemiBold
+                        if is_selected or is_focus
+                        else QFont.Weight.Medium,
+                    )
+                )
 
-    def _icon_gear(self, p, r, fg):
-        c = r.center()
-        R = r.width() * 0.25
-        pen = QPen(fg, max(2, S(3)), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
-        p.setPen(pen)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawEllipse(c, R * 0.62, R * 0.62)
+                painter.drawText(
+                    rect,
+                    int(Qt.AlignmentFlag.AlignCenter),
+                    TABS[index - 1],
+                )
+
+        # Clock
+
+        painter.setPen(QColor(215, 219, 227))
+
+        painter.setFont(
+            font(22, QFont.Weight.DemiBold)
+        )
+
+        clock_text = time.strftime("%H:%M")
+
+        clock_rect = QRectF(
+            rects[SETTINGS].left() - S(130),
+            rects[SETTINGS].top(),
+            S(110),
+            rects[SETTINGS].height(),
+        )
+
+        painter.drawText(
+            clock_rect,
+            int(
+                Qt.AlignmentFlag.AlignRight
+                | Qt.AlignmentFlag.AlignVCenter
+            ),
+            clock_text,
+        )
+
+    # Icons
+
+    def _icon_search(self, painter, rect, fg):
+
+        center = rect.center()
+        radius = rect.width() * 0.17
+
+        pen = QPen(
+            fg,
+            max(2, S(3)),
+            Qt.PenStyle.SolidLine,
+            Qt.PenCapStyle.RoundCap,
+        )
+
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+
+        origin = QPointF(
+            center.x() - radius * 0.3,
+            center.y() - radius * 0.3,
+        )
+
+        painter.drawEllipse(
+            origin,
+            radius,
+            radius,
+        )
+
+        painter.drawLine(
+            QPointF(
+                origin.x() + radius * 0.72,
+                origin.y() + radius * 0.72,
+            ),
+            QPointF(
+                origin.x() + radius * 1.65,
+                origin.y() + radius * 1.65,
+            ),
+        )
+
+    def _icon_gear(self, painter, rect, fg):
+
+        center = rect.center()
+        radius = rect.width() * 0.25
+
+        pen = QPen(
+            fg,
+            max(2, S(3)),
+            Qt.PenStyle.SolidLine,
+            Qt.PenCapStyle.RoundCap,
+        )
+
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+
+        painter.drawEllipse(
+            center,
+            radius * 0.62,
+            radius * 0.62,
+        )
+
         for k in range(8):
-            a = k * math.tau / 8
-            p.drawLine(QPointF(c.x() + math.cos(a) * R * 0.95, c.y() + math.sin(a) * R * 0.95),
-                       QPointF(c.x() + math.cos(a) * R * 1.3, c.y() + math.sin(a) * R * 1.3))
 
-    def _avatar(self, p, r, focus):
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(theme.ACCENT)
-        rr = r.adjusted(5, 5, -5, -5)
-        p.drawEllipse(rr)
+            angle = k * math.tau / 8
+
+            painter.drawLine(
+                QPointF(
+                    center.x() + math.cos(angle) * radius * 0.95,
+                    center.y() + math.sin(angle) * radius * 0.95,
+                ),
+                QPointF(
+                    center.x() + math.cos(angle) * radius * 1.3,
+                    center.y() + math.sin(angle) * radius * 1.3,
+                ),
+            )
+
+    def _avatar(self, painter, rect, focus):
+
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(theme.ACCENT)
+
+        inner = rect.adjusted(5, 5, -5, -5)
+
+        painter.drawEllipse(inner)
+
         if focus:
-            p.setPen(QPen(QColor(255, 255, 255), max(2, S(3))))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawEllipse(r.adjusted(1, 1, -1, -1))
-        p.setPen(QColor(255, 255, 255))
-        p.setFont(font(22, QFont.Weight.Bold))
-        p.drawText(rr, int(Qt.AlignmentFlag.AlignCenter), "L")
+
+            painter.setPen(
+                QPen(
+                    QColor(255, 255, 255),
+                    max(2, S(3)),
+                )
+            )
+
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+
+            painter.drawEllipse(
+                rect.adjusted(1, 1, -1, -1)
+            )
+
+        painter.setPen(QColor(255, 255, 255))
+
+        painter.setFont(
+            font(22, QFont.Weight.Bold)
+        )
+
+        painter.drawText(
+            inner,
+            int(Qt.AlignmentFlag.AlignCenter),
+            "L",
+        )
