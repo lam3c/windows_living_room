@@ -384,12 +384,20 @@ class MainWindow(QMainWindow):
             self.web.focus_in()
 
         except Exception as error:
-
-            self.web = None
-
+            
+            if self.web is not None:
+                self.stack.removeWidget(self.web)
+                self.web.shutdown()
+                self.web.deleteLater()
+                self.web = None
+                
+            self.nav.show()
+            
             self.show_toast(
                 f"Could not open {key}: {error}"
             )
+            
+            print(f"Web app error: {error}")
 
     def _close_web(self):
 
