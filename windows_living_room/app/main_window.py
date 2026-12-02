@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 
 from . import config, theme
 from .home import HomeScreen
+from .movies.page import MoviesPage
 from .navbar import (
     PROFILE,
     SEARCH,
@@ -96,11 +97,18 @@ class MainWindow(QMainWindow):
             self._on_activated
         )
 
+        self.movies = MoviesPage()
+        
+        self.movies.activated.connect(
+            self._on_movie_activated
+        )
+        
         self.pages = [
-            self.home
+            self.home,
+            self.movies,
         ] + [
             Placeholder(tab)
-            for tab in TABS[1:]
+            for tab in TABS[2:]
         ]
 
         for page in self.pages:
@@ -119,7 +127,13 @@ class MainWindow(QMainWindow):
                 value / S(260)
             )
         )
-
+        def _on_movie_activated(self, movie):
+                    
+            self.show_toast(
+            f"{movie.title} - details coming next"
+                    )
+            
+            
         # Toast notifications
 
         self.toast = QLabel(self)

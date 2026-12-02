@@ -1,0 +1,1 @@
+"""Movie discovery: TMDB client, watchlist, availability, UI."""

@@ -15,7 +15,6 @@ except ImportError:
 
 from app import theme
 
-
 def main() -> int:
     QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
     app = QApplication(sys.argv)
