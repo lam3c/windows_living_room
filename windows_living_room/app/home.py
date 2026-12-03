@@ -1,5 +1,5 @@
 
-"""Home screen with mouse and directional keyboard navigation."""
+"""Home screen with live TMDB content and TV-style navigation."""
 
 from PySide6.QtCore import (
     QEasingCurve,
@@ -10,6 +10,7 @@ from PySide6.QtCore import (
 
 from PySide6.QtWidgets import (
     QFrame,
+    QLabel,
     QScrollArea,
     QVBoxLayout,
     QWidget,
@@ -18,9 +19,17 @@ from PySide6.QtWidgets import (
 from .data import HERO_DEFAULT, HOME_ROWS
 from .theme import S
 from .widgets import Hero, Row
+from .movies.tmdb import TmdbClient, TmdbError
 
 
 K = Qt.Key
+
+CATEGORIES = [
+    ("trending", "Trending this week"),
+    ("popular", "Popular movies"),
+    ("top_rated", "Top rated"),
+    ("upcoming", "Coming soon"),
+]
 
 
 class HomeScreen(QWidget):
@@ -28,17 +37,23 @@ class HomeScreen(QWidget):
     activated = Signal(object)
     scrolled = Signal(int)
 
-    def __init__(self, parent=None):
+    def __init__(self, client=None, parent=None):
         super().__init__(parent)
+
+        self.client = client or TmdbClient(self)
+
+        self._loaded = False
+        self._pending = 0
+        self._errors = []
+
+        self._category_rows = {}
+        self._hero_movie = None
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
 
         self.scroll = QScrollArea()
-
-        self.scroll.setFrameShape(
-            QFrame.Shape.NoFrame
-        )
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
 
         self.scroll.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff
@@ -49,35 +64,38 @@ class HomeScreen(QWidget):
         )
 
         self.scroll.setWidgetResizable(True)
-
         outer.addWidget(self.scroll)
 
         content = QWidget()
+        self.col = QVBoxLayout(content)
 
-        col = QVBoxLayout(content)
-
-        col.setContentsMargins(
-            0,
-            0,
-            0,
-            S(120),
+        self.col.setContentsMargins(
+            0, 0, 0, S(120)
         )
 
-        col.setSpacing(S(14))
+        self.col.setSpacing(S(14))
 
         self.hero = Hero(HERO_DEFAULT)
+        self.col.addWidget(self.hero)
 
-        col.addWidget(self.hero)
+        self.status = QLabel()
+        self.status.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.status.setWordWrap(True)
+        self.status.setStyleSheet(
+            "color:#aeb5c2; padding:12px;"
+        )
+        self.col.addWidget(self.status)
+        self.status.hide()
 
-        self.rows = [
-            Row(title, kind, items)
-            for title, kind, items in HOME_ROWS
-        ]
+        self.rows = []
 
-        for row in self.rows:
-            col.addWidget(row)
+        for title, kind, items in HOME_ROWS:
+            row = Row(title, kind, items)
+            self.rows.append(row)
+            self.col.addWidget(row)
+            self._connect_row(row)
 
-        col.addStretch(1)
+        self.col.addStretch(1)
 
         self.scroll.setWidget(content)
 
@@ -85,32 +103,6 @@ class HomeScreen(QWidget):
 
         self.r = 0
         self.c = 0
-
-        # Connect mouse clicks to the home navigation system.
-
-        for group_index, group in enumerate(self.groups):
-
-            if group_index == 0:
-
-                for item_index, button in enumerate(
-                    self.hero.buttons
-                ):
-
-                    button.activated.connect(
-                        lambda _, g=group_index, i=item_index:
-                        self._activate_mouse(g, i)
-                    )
-
-            else:
-
-                for item_index, card in enumerate(
-                    group.cards
-                ):
-
-                    card.activated.connect(
-                        lambda _, g=group_index, i=item_index:
-                        self._activate_mouse(g, i)
-                    )
 
         self._vanim = QPropertyAnimation(
             self.scroll.verticalScrollBar(),
@@ -128,15 +120,250 @@ class HomeScreen(QWidget):
             self.scrolled
         )
 
-    # Page protocol
+    # ---------------------------------------------------------
+    # Loading
+    # ---------------------------------------------------------
 
     def focus_in(self) -> None:
+
+        if not self._loaded:
+            self.load()
+
         self._apply()
 
+    def load(self) -> None:
+
+        if self._loaded:
+            return
+
+        if not self.client.configured():
+            self._show_status(
+                "TMDB is not configured.\n\n"
+                "Add your TMDB API key to:\n"
+                "config.json\n\n"
+                "Then return to Home."
+            )
+            return
+
+        self._loaded = True
+        self._pending = len(CATEGORIES)
+        self._errors = []
+
+        self._show_status("Loading movies from TMDB…")
+
+        self.client.load_genres()
+
+        for name, _title in CATEGORIES:
+
+            self.client.category(
+                name,
+                lambda movies, n=name:
+                    self._on_movies(n, movies),
+
+                lambda error:
+                    self._on_error(error),
+            )
+
+    def _on_movies(self, name: str, movies: list) -> None:
+
+        self._pending -= 1
+
+        if movies:
+            self._add_category_row(name, movies)
+
+        self._finish_loading()
+
+    def _on_error(self, error: TmdbError) -> None:
+
+        self._pending -= 1
+        self._errors.append(error)
+
+        self._finish_loading()
+
+    def _finish_loading(self) -> None:
+
+        if self._pending > 0:
+            return
+
+        if self._category_rows:
+            self.status.hide()
+            self._apply()
+            return
+
+        self._loaded = False
+
+        error = self._errors[0] if self._errors else None
+
+        if error is None:
+            message = "TMDB returned no movies."
+
+        elif error.kind == TmdbError.BAD_KEY:
+            message = "TMDB rejected your API key. Check config.json."
+
+        elif error.kind == TmdbError.OFFLINE:
+            message = "Unable to reach TMDB. Check your internet connection."
+
+        else:
+            message = error.message
+
+        self._show_status(
+            message + "\n\nReturn to Home to retry."
+        )
+
+    def _show_status(self, message: str) -> None:
+        self.status.setText(message)
+        self.status.show()
+
+    # ---------------------------------------------------------
+    # Dynamic movie rows
+    # ---------------------------------------------------------
+
+    def _add_category_row(
+        self,
+        name: str,
+        movies: list,
+    ) -> None:
+
+        if name in self._category_rows:
+            return
+
+        title = dict(CATEGORIES)[name]
+
+        row = Row(
+            title,
+            "poster",
+            movies[:20],
+        )
+
+        self._category_rows[name] = row
+
+        order = [
+            category
+            for category, _title in CATEGORIES
+        ]
+
+        position = 1 + sum(
+            1
+            for category in order
+            if category in self._category_rows
+            and order.index(category) < order.index(name)
+        )
+
+        self.col.insertWidget(position + 1, row)
+
+        self._connect_row(row)
+
+        for card in row.cards:
+
+            path = card.item.poster_path
+
+            if path:
+                self.client.image(
+                    path,
+                    "w342",
+                    lambda pixmap, c=card:
+                        self._set_poster(c, pixmap),
+                )
+
+        self._rebuild_groups()
+
+        self.status.hide()
+
+        self._apply()
+
+    def _connect_row(self, row: Row) -> None:
+
+        for index, card in enumerate(row.cards):
+
+            card.activated.connect(
+                lambda _card, rw=row, i=index:
+                    self._activate_row(rw, i)
+            )
+
+    @staticmethod
+    def _set_poster(card, pixmap) -> None:
+
+        if pixmap is None or pixmap.isNull():
+            return
+
+        card.pm = pixmap
+        card.update()
+
+    def _rebuild_groups(self) -> None:
+
+        previous_group = (
+            self.groups[self.r]
+            if self.groups and self.r < len(self.groups)
+            else self.hero
+        )
+
+        self.rows = []
+
+        for name, _title in CATEGORIES:
+
+            row = self._category_rows.get(name)
+
+            if row is not None:
+                self.rows.append(row)
+
+        self.groups = [self.hero] + self.rows
+
+        if previous_group in self.groups:
+            self.r = self.groups.index(previous_group)
+        else:
+            self.r = 0
+
+        self.c = min(
+            self.c,
+            self.groups[self.r].count() - 1,
+        )
+
+    # ---------------------------------------------------------
+    # Hero artwork
+    # ---------------------------------------------------------
+
+    def _set_hero_movie(self, movie) -> None:
+
+        if movie is self._hero_movie:
+            return
+
+        self._hero_movie = movie
+
+        self.hero.set_item(movie)
+
+        path = getattr(movie, "backdrop_path", "")
+
+        if not path:
+            return
+
+        self.client.image(
+            path,
+            "w1280",
+            lambda pixmap, m=movie:
+                self._set_hero_backdrop(m, pixmap),
+        )
+
+    def _set_hero_backdrop(self, movie, pixmap) -> None:
+
+        if movie is not self.hero.item:
+            return
+
+        if pixmap is not None and not pixmap.isNull():
+            self.hero.set_backdrop(pixmap)
+
+    # ---------------------------------------------------------
+    # Navigation
+    # ---------------------------------------------------------
+
     def focus_out(self) -> None:
-        self.groups[self.r].set_focus(None)
+
+        if self.groups:
+            self.groups[self.r].set_focus(None)
 
     def handle_key(self, key: int) -> bool:
+
+        if not self.groups:
+            return False
 
         group = self.groups[self.r]
 
@@ -182,32 +409,21 @@ class HomeScreen(QWidget):
 
         return True
 
-    # Mouse activation
+    def _activate_row(self, row: Row, index: int) -> None:
 
-    def _activate_mouse(
-        self,
-        group_index: int,
-        item_index: int,
-    ) -> None:
-
-        # Remove the previous keyboard focus.
+        if row not in self.groups:
+            return
 
         self.groups[self.r].set_focus(None)
 
-        # Synchronise mouse selection with keyboard navigation.
-
-        self.r = group_index
-        self.c = item_index
+        self.r = self.groups.index(row)
+        self.c = index
 
         self._apply()
 
-        # Send the selected item to the main window.
-
         self.activated.emit(
-            self.groups[self.r].item_at(self.c)
+            row.item_at(index)
         )
-
-    # Internal navigation
 
     def _move_row(self, new_r: int) -> None:
 
@@ -222,6 +438,9 @@ class HomeScreen(QWidget):
 
     def _apply(self) -> None:
 
+        if not self.groups:
+            return
+
         group = self.groups[self.r]
 
         group.set_focus(self.c)
@@ -231,7 +450,7 @@ class HomeScreen(QWidget):
             item = group.item_at(self.c)
 
             if item.kind != "app":
-                self.hero.set_item(item)
+                self._set_hero_movie(item)
 
         self._scroll_to(group)
 
@@ -240,29 +459,18 @@ class HomeScreen(QWidget):
         bar = self.scroll.verticalScrollBar()
 
         target = (
-            max(
-                0,
-                group.y() - self.rows[0].y(),
-            )
-            if self.r > 0
+            max(0, group.y() - self.rows[0].y())
+            if self.r > 0 and self.rows
             else 0
         )
 
-        target = min(
-            target,
-            bar.maximum(),
-        )
+        target = min(target, bar.maximum())
 
         if target != bar.value():
 
             self._vanim.stop()
 
-            self._vanim.setStartValue(
-                bar.value()
-            )
-
-            self._vanim.setEndValue(
-                target
-            )
+            self._vanim.setStartValue(bar.value())
+            self._vanim.setEndValue(target)
 
             self._vanim.start()

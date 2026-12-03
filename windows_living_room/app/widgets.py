@@ -853,6 +853,16 @@ class Hero(QWidget):
 
         self._fade_anim.stop()
         self._fade_anim.start()
+        
+    def set_backdrop(self, pixmap) -> None:
+        """Replace generated artwork with a real TMDB backdrop."""
+        if pixmap is None or pixmap.isNull():
+            return
+        
+        self._prev = self._pm
+        self._pm = pixmap
+        self._fade_anim.stop()
+        self._fade_anim.start()
 
     def _draw_cover(
         self,

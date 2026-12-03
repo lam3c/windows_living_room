@@ -231,23 +231,23 @@ class MoviesPage(QWidget):
     def _show_message(self, text: str) -> None:
         self.message.setText(text)
         self.stack.setCurrentWidget(self.message)
-        
+
     def _clear_focus(self) -> None:
         for group in self._groups:
             group.set_focus(None)
-            
+
     def _move_row(self, new_r: int) -> None:
         self._groups[self.r].set_focus(None)
         self.r = new_r
-        self.c = min(self.c, self._groups[new_r].count() -1)
-        
+        self.c = min(self.c, self._groups[new_r].count() - 1)
+
     def _apply(self) -> None:
         if not self._focused or not self._groups:
             return
         group = self._groups[self.r]
         group.set_focus(self.c)
         self._scroll_to(group)
-        
+
     def _scroll_to(self, group: QWidget) -> None:
         bar = self.scroll.verticalScrollBar()
         target = 0 if self.r == 0 else max(0, group.y() - S(110))
@@ -257,13 +257,12 @@ class MoviesPage(QWidget):
             self._vanim.setStartValue(bar.value())
             self._vanim.setEndValue(target)
             self._vanim.start()
-            
+
     def _on_mouse(self, row: Row, index: int) -> None:
         if row not in self._groups:
             return
         self._clear_focus()
-        self.r = self.groups.index(row)
+        self.r = self._groups.index(row)
         self.c = index
         self._apply()
         self.activated.emit(row.item_at(index))
-    

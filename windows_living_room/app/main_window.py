@@ -22,6 +22,7 @@ from .navbar import (
     NavBar,
 )
 from .theme import S, font
+from .movies.tmdb import TmdbClient
 
 
 K = Qt.Key
@@ -87,16 +88,21 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.stack)
 
         self.setCentralWidget(root)
+        
+        # Shared TMDB client
+                
+        self.tmdb = TmdbClient(self)
 
         # Pages
+        
 
-        self.home = HomeScreen()
+        self.home = HomeScreen(client=self.tmdb)
 
         self.home.activated.connect(
             self._on_activated
         )
 
-        self.movies = MoviesPage()
+        self.movies = MoviesPage(client=self.tmdb)
 
         self.movies.activated.connect(
             self._on_movie_activated
