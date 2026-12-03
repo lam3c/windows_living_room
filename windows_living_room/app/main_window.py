@@ -2,6 +2,7 @@
 """Main window: page navigation, mouse input and embedded web apps."""
 
 from PySide6.QtCore import QTimer, Qt
+from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QLabel,
     QMainWindow,
@@ -21,8 +22,6 @@ from .navbar import (
     NavBar,
 )
 from .theme import S, font
-
-from PySide6.QtGui import QFont
 
 
 K = Qt.Key
@@ -98,11 +97,11 @@ class MainWindow(QMainWindow):
         )
 
         self.movies = MoviesPage()
-        
+
         self.movies.activated.connect(
             self._on_movie_activated
         )
-        
+
         self.pages = [
             self.home,
             self.movies,
@@ -127,13 +126,7 @@ class MainWindow(QMainWindow):
                 value / S(260)
             )
         )
-        def _on_movie_activated(self, movie):
-                    
-            self.show_toast(
-            f"{movie.title} - details coming next"
-                    )
-            
-            
+
         # Toast notifications
 
         self.toast = QLabel(self)
@@ -398,19 +391,19 @@ class MainWindow(QMainWindow):
             self.web.focus_in()
 
         except Exception as error:
-            
+
             if self.web is not None:
                 self.stack.removeWidget(self.web)
                 self.web.shutdown()
                 self.web.deleteLater()
                 self.web = None
-                
+
             self.nav.show()
-            
+
             self.show_toast(
                 f"Could not open {key}: {error}"
             )
-            
+
             print(f"Web app error: {error}")
 
     def _close_web(self):
@@ -461,6 +454,12 @@ class MainWindow(QMainWindow):
 
         self.show_toast(
             f"{verb}: {item.title}"
+        )
+
+    def _on_movie_activated(self, movie):
+
+        self.show_toast(
+            f"{movie.title} - details coming next"
         )
 
     # Toast
