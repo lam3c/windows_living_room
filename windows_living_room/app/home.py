@@ -4,6 +4,7 @@
 from PySide6.QtCore import (
     QEasingCurve,
     QPropertyAnimation,
+    QTimer,
     Qt,
     Signal,
 )
@@ -48,6 +49,12 @@ class HomeScreen(QWidget):
 
         self._category_rows = {}
         self._hero_movie = None
+        self._featured_movies = []
+        self._featured_index = -1
+        
+        self._hero_timer = QTimer(self)
+        self._hero_timer.setInterval(7000)
+        self._hero_timer.timeout.connect(self._next_featured_movie)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -171,7 +178,24 @@ class HomeScreen(QWidget):
         if movies:
             self._add_category_row(name, movies)
 
-        self._finish_loading()
+        #Add unique movies to the featured carousel.
+        existing_ids = {
+            movie.id for movie in self._featured_movies
+        }
+        
+        for movie in movies:
+            if movie.id not in existing_ids:
+                self._featured_movies.append(movie)
+                existing_ids.add(movie.id)
+                
+            # Start automatically when the first movies arrive.
+            if self._featured_index == -1:
+                self._featured_index = 0
+                
+            self._set_hero_movie(self._featured_movies[0])
+            self._hero_timer.start()
+            
+            self._finish_loading()
 
     def _on_error(self, error: TmdbError) -> None:
 
@@ -249,7 +273,7 @@ class HomeScreen(QWidget):
             and order.index(category) < order.index(name)
         )
 
-        self.col.insertWidget(position + 1, row)
+        self.col.insertWidget(position + 2, row)
 
         self._connect_row(row)
 
@@ -296,32 +320,52 @@ class HomeScreen(QWidget):
             if self.groups and self.r < len(self.groups)
             else self.hero
         )
-
-        self.rows = []
-
-        for name, _title in CATEGORIES:
-
-            row = self._category_rows.get(name)
-
-            if row is not None:
-                self.rows.append(row)
-
+        # Keep permanent rows such as your apps
+        self.rows = [
+            row
+            for row in self.rows
+            if row not in self._category_rows.values()
+        ]
+        
+        category_rows = [
+            self._category_rows[name]
+            for name, _title in CATEGORIES
+            if name in self._category_rows
+        ]
+        
+        self.rows = self.rows + category_rows
         self.groups = [self.hero] + self.rows
-
+        
         if previous_group in self.groups:
             self.r = self.groups.index(previous_group)
         else:
             self.r = 0
-
+            
+            
         self.c = min(
             self.c,
-            self.groups[self.r].count() - 1,
+            self.groups[self.r].count() -1,
         )
 
     # ---------------------------------------------------------
     # Hero artwork
     # ---------------------------------------------------------
+    def _next_featured_movie(self) -> None:
 
+        if len(self._featured_movies) < 2:
+            return
+
+        self._featured_index = (
+            self._featured_index + 1
+        ) % len(self._featured_movies)
+
+        movie = self._featured_movies[
+            self._featured_index
+        ]
+
+        self._set_hero_movie(movie)
+            
+            
     def _set_hero_movie(self, movie) -> None:
 
         if movie is self._hero_movie:
@@ -444,13 +488,6 @@ class HomeScreen(QWidget):
         group = self.groups[self.r]
 
         group.set_focus(self.c)
-
-        if self.r > 0:
-
-            item = group.item_at(self.c)
-
-            if item.kind != "app":
-                self._set_hero_movie(item)
 
         self._scroll_to(group)
 

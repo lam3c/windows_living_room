@@ -24,6 +24,9 @@ from .navbar import (
 from .theme import S, font
 from .movies.tmdb import TmdbClient
 
+from .media.player import MediaPlayer
+from .media.page import MusicPage
+
 
 K = Qt.Key
 
@@ -95,29 +98,25 @@ class MainWindow(QMainWindow):
 
         # Pages
         
-
         self.home = HomeScreen(client=self.tmdb)
-
-        self.home.activated.connect(
-            self._on_activated
-        )
-
         self.movies = MoviesPage(client=self.tmdb)
-
         self.movies.activated.connect(
             self._on_movie_activated
         )
-
+        
+        self.player = MediaPlayer(self)
+        self.music = MusicPage(self.player)
+        
         self.pages = [
             self.home,
             self.movies,
-        ] + [
-            Placeholder(tab)
-            for tab in TABS[2:]
+            Placeholder("Series"),
+            Placeholder("Live"),
+            self.music,
+            Placeholder("Games"),
+            Placeholder("Apps"),
+            Placeholder("Library"),
         ]
-
-        for page in self.pages:
-            self.stack.addWidget(page)
 
         # Navigation bar
 
