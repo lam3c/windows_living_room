@@ -1,3 +1,4 @@
+
 """Main window: page navigation, mouse input and embedded web apps."""
 
 from PySide6.QtCore import QEvent, QTimer, Qt
@@ -70,7 +71,6 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("Windows Living Room")
 
         root = QWidget()
-
         layout = QVBoxLayout(root)
         layout.setContentsMargins(0, 0, 0, 0)
 
@@ -80,12 +80,10 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(root)
 
         # Shared services
-
         self.tmdb = TmdbClient(self)
         self.player = MediaPlayer(self)
 
         # Pages (order must match TABS in navbar.py)
-
         self.home = HomeScreen(client=self.tmdb)
         self.home.activated.connect(self._on_activated)
 
@@ -95,22 +93,20 @@ class MainWindow(QMainWindow):
         self.music = MusicPage(self.player)
 
         self.pages = [
-            self.home,                  # For you
-            self.movies,                # Movies
-            Placeholder("Series"),      # Series
-            Placeholder("Live"),        # Live
-            self.music,                 # Music
-            Placeholder("Games"),       # Games
-            Placeholder("Apps"),        # Apps
-            Placeholder("Library"),     # Library
+            self.home,
+            self.movies,
+            Placeholder("Series"),
+            Placeholder("Live"),
+            self.music,
+            Placeholder("Games"),
+            Placeholder("Apps"),
+            Placeholder("Library"),
         ]
 
-        # Every page must live in the stack or nothing is drawn.
         for page in self.pages:
             self.stack.addWidget(page)
 
         # Navigation bar
-
         self.nav = NavBar(root)
         self.nav.activated.connect(self._on_nav_activated)
 
@@ -119,7 +115,6 @@ class MainWindow(QMainWindow):
         )
 
         # Toast notifications
-
         self.toast = QLabel(self)
         self.toast.setFont(font(22))
         self.toast.setStyleSheet(
@@ -139,22 +134,27 @@ class MainWindow(QMainWindow):
         self.web = None
 
         self._focus_page()
-        
-        #Capture fullscreen keyboard controls across the entire application.
+
+        # Application-wide keyboard handling.
         app = QApplication.instance()
         if app is not None:
             app.installEventFilter(self)
 
+    # ---------------------------------------------------------
     # Current page
 
     @property
     def page(self):
         return self.pages[self.nav.selected]
 
+    # ---------------------------------------------------------
     # Layout
 
     def _place_nav(self):
         root = self.centralWidget()
+
+        if root is None:
+            return
 
         self.nav.setGeometry(
             0,
@@ -173,6 +173,7 @@ class MainWindow(QMainWindow):
         super().showEvent(event)
         self._place_nav()
 
+    # ---------------------------------------------------------
     # Focus management
 
     def _focus_nav(self):
@@ -182,7 +183,6 @@ class MainWindow(QMainWindow):
         self.page.focus_out()
 
         self.nav_focused = True
-
         self.nav.index = self.nav.selected + 1
 
         self.nav.set_focused(True)
@@ -190,9 +190,7 @@ class MainWindow(QMainWindow):
 
     def _focus_page(self):
         self.nav_focused = False
-
         self.nav.set_focused(False)
-
         self.page.focus_in()
 
     def _show_selected(self):
@@ -218,6 +216,7 @@ class MainWindow(QMainWindow):
 
         self.page.focus_in()
 
+    # ---------------------------------------------------------
     # Mouse navigation
 
     def _on_nav_activated(self, index: int):
@@ -234,10 +233,10 @@ class MainWindow(QMainWindow):
 
         elif index == PROFILE:
             self.show_toast("Profile — coming soon")
-            
-            
-    #Fullscreen management
-    
+
+    # ---------------------------------------------------------
+    # Fullscreen management
+
     def toggle_fullscreen(self):
         if self.isFullScreen():
             self.showNormal()
@@ -246,33 +245,34 @@ class MainWindow(QMainWindow):
         else:
             self.showFullScreen()
             self.setCursor(Qt.CursorShape.BlankCursor)
-            
+
     def eventFilter(self, watched, event):
+        """Handle fullscreen shortcuts without blocking normal Qt events."""
+
         if event.type() == QEvent.Type.KeyPress:
-            key = event.key()
-            
             if event.isAutoRepeat():
                 return False
-            
-            # F11 toggles fullscreen from anywhere, including WebEngine.
+
+            key = event.key()
+
             if key == K.Key_F11:
                 self.toggle_fullscreen()
                 return True
-            
-            # ESC exits fullscreen without closing the current page.
+
             if key == K.Key_Escape and self.isFullScreen():
                 self.showNormal()
                 self.unsetCursor()
                 self.activateWindow()
                 return True
-            
-            return super().eventFilter(watched, event)
-    
-    
-    
 
+        # Essential: every unhandled event must return False.
+        return False
+
+    # ---------------------------------------------------------
     # Keyboard navigation
 
+    def keyPressEvent(self, event):
+        key = event.key()
 
         if self.nav_focused:
 
@@ -310,14 +310,15 @@ class MainWindow(QMainWindow):
                     self.show_toast(
                         f"{names[self.nav.index]} — coming soon"
                     )
-
                 else:
                     self._focus_page()
+
+            else:
+                super().keyPressEvent(event)
 
             return
 
         # Let the active page handle its own navigation.
-
         if self.page.handle_key(key):
             return
 
@@ -327,7 +328,11 @@ class MainWindow(QMainWindow):
             K.Key_Backspace,
         ):
             self._focus_nav()
+            return
 
+        super().keyPressEvent(event)
+
+    # ---------------------------------------------------------
     # Embedded web apps
 
     def _open_web(self, key: str, url: str):
@@ -362,7 +367,6 @@ class MainWindow(QMainWindow):
             self.stack.setCurrentWidget(self.web)
 
             self.nav.hide()
-
             self.web.focus_in()
 
         except Exception as error:
@@ -396,11 +400,11 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentIndex(self.nav.selected)
 
         self.nav.show()
-
         self.setFocus()
 
         self._focus_page()
 
+    # ---------------------------------------------------------
     # Selected home-screen items
 
     def _on_activated(self, item):
@@ -427,11 +431,11 @@ class MainWindow(QMainWindow):
             f"{movie.title} - details coming next"
         )
 
-    # Toast
+    # ---------------------------------------------------------
+    # Toast notifications
 
     def show_toast(self, message: str):
         self.toast.setText(message)
-
         self.toast.adjustSize()
 
         self.toast.move(

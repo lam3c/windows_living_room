@@ -73,7 +73,7 @@ class _Runnable(QRunnable):
         except Exception as error:
             self._bridge.post("error", f"{type(error).__name__}: {error}")
             return
-        self.bridge.post("result", result)
+        self._bridge.post("result", result)
         
     from typing import Any, Callable
 

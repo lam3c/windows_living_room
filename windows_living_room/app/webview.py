@@ -10,9 +10,8 @@ from PySide6.QtWebEngineCore import (
 )
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import (
-    QHBoxLayout,
-    QPushButton,
     QVBoxLayout,
+    QPushButton,
     QWidget,
 )
 
@@ -20,7 +19,6 @@ from . import config
 
 
 class WebApp(QWidget):
-
     closed = Signal()
 
     def __init__(
@@ -33,62 +31,26 @@ class WebApp(QWidget):
         super().__init__(parent)
 
         self._shutdown = False
+        self._browser_fullscreen = False
+
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        # Browser toolbar
-        toolbar = QHBoxLayout()
-        toolbar.setContentsMargins(12, 8, 12, 8)
-
-        self.back_button = QPushButton("Back to Living Room")
-        self.back_button.setCursor(
-            Qt.CursorShape.PointingHandCursor
-        )
-
-        self.back_button.setStyleSheet("""
-            QPushButton {
-                background: #252a33;
-                color: white;
-                border: none;
-                border-radius: 8px;
-                padding: 10px 18px;
-                font-size: 14px;
-                font-weight: 600;
-            }
-
-            QPushButton:hover {
-                background: #3a414e;
-            }
-
-            QPushButton:pressed {
-                background: #171a21;
-            }
-        """)
-
-        self.back_button.clicked.connect(self.closed.emit)
-
-        toolbar.addWidget(self.back_button)
-        toolbar.addStretch(1)
-
-        layout.addLayout(toolbar)
-
         # Persistent browser profile
         store = config.DIR / "web" / name
         store.mkdir(parents=True, exist_ok=True)
 
-        # Keep the profile alive until its page is destroyed.
         self.profile = QWebEngineProfile(name)
-
         self.profile.setPersistentStoragePath(
             str(store / "storage")
         )
-
         self.profile.setCachePath(
             str(store / "cache")
         )
-
         self.profile.setPersistentCookiesPolicy(
             QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies
         )
@@ -108,27 +70,76 @@ class WebApp(QWidget):
             QWebEngineSettings.WebAttribute.PlaybackRequiresUserGesture,
             False,
         )
-
         settings.setAttribute(
             QWebEngineSettings.WebAttribute.FullScreenSupportEnabled,
             True,
         )
 
         self.page.fullScreenRequested.connect(
-            lambda request: request.accept()
+            self._handle_fullscreen_request
         )
 
         # Browser view
         self.view = QWebEngineView(self)
         self.view.setPage(self.page)
-
+        self.view.setMouseTracking(True)
         self.view.setStyleSheet(
             "background: #0b0c0f;"
         )
 
         layout.addWidget(self.view)
 
-        # Useful loading diagnostics
+        # Floating glass Back button
+        self.back_button = QPushButton("‹", self)
+        self.back_button.setFixedSize(34, 34)
+        self.back_button.setCursor(
+            Qt.CursorShape.PointingHandCursor
+        )
+        self.back_button.setFocusPolicy(
+            Qt.FocusPolicy.StrongFocus
+        )
+        self.back_button.setAccessibleName(
+            "Back to Living Room"
+        )
+        self.back_button.setToolTip(
+            "Back to Living Room"
+        )
+
+        self.back_button.setStyleSheet("""
+            QPushButton {
+                background-color: rgba(12, 15, 20, 105);
+                color: rgba(255, 255, 255, 220);
+                border: 1px solid rgba(255, 255, 255, 45);
+                border-radius: 17px;
+                font-family: "Segoe UI";
+                font-size: 25px;
+                font-weight: 300;
+                padding: 0px 0px 3px 0px;
+            }
+
+            QPushButton:hover {
+                background-color: rgba(35, 40, 49, 165);
+                border: 1px solid rgba(255, 255, 255, 105);
+                color: white;
+            }
+
+            QPushButton:focus {
+                background-color: rgba(35, 40, 49, 185);
+                border: 1px solid rgba(255, 255, 255, 190);
+                color: white;
+            }
+
+            QPushButton:pressed {
+                background-color: rgba(5, 7, 10, 210);
+                border: 1px solid rgba(255, 255, 255, 130);
+            }
+        """)
+
+        self.back_button.clicked.connect(
+            self.closed.emit
+        )
+
+        # Loading diagnostics
         self.view.loadFinished.connect(
             self._on_load_finished
         )
@@ -141,20 +152,45 @@ class WebApp(QWidget):
                 QKeySequence(sequence),
                 self,
             )
-
-            shortcut.activated.connect(self.closed.emit)
+            shortcut.setContext(
+                Qt.ShortcutContext.WidgetWithChildrenShortcut
+            )
+            shortcut.activated.connect(
+                self.closed.emit
+            )
             self.shortcuts.append(shortcut)
 
         # Browser cleanup order: view -> page -> profile
-        self.view.destroyed.connect(self.page.deleteLater)
-        self.page.destroyed.connect(self.profile.deleteLater)
+        self.view.destroyed.connect(
+            self.page.deleteLater
+        )
+        self.page.destroyed.connect(
+            self.profile.deleteLater
+        )
 
-        # Open the requested website
         print(f"Opening web app: {url}")
         self.view.load(QUrl(url))
-    
-    
-    
+
+    def _handle_fullscreen_request(self, request):
+        """Allow websites such as YouTube to enter video fullscreen."""
+        request.accept()
+        self._browser_fullscreen = request.toggleOn()
+
+        # Hide overlay during video fullscreen.
+        self.back_button.setVisible(
+            not self._browser_fullscreen
+        )
+
+        if not self._browser_fullscreen:
+            self.back_button.raise_()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+
+        # Floating overlay; does not consume browser layout space.
+        self.back_button.move(18, 18)
+        self.back_button.raise_()
+
     def _on_load_finished(self, success: bool):
         print(
             f"Web page loaded: {success} | "
@@ -175,11 +211,12 @@ class WebApp(QWidget):
 
         self.page.runJavaScript(
             script,
-            lambda result: print("YOUTUBE IMAGE DIAGNOSTICS:", result)
+            lambda result: print(
+                "YOUTUBE IMAGE DIAGNOSTICS:", result
+            )
         )
 
     def _on_javascript_result(self, result) -> None:
-        """Report diagnostics returned by the browser page."""
         print(f"Web page diagnostics: {result}")
 
     def focus_in(self) -> None:

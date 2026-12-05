@@ -7,6 +7,11 @@ Controller input is routed to MainWindow so the active page handles it.
 
 import os
 
+# Set SDL environment before importing pygame.
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+os.environ.setdefault("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1")
+os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
+
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication
@@ -15,10 +20,10 @@ from PySide6.QtWidgets import QApplication
 K = Qt.Key
 
 BUTTON_MAP = {
-    0: K.Key_Return,       # A / Cross: Select
-    1: K.Key_Escape,       # B / Circle: Back
-    6: K.Key_Home,         # Select / Share
-    7: K.Key_Home,         # Start / Options
+    0: K.Key_Return,   # A / Cross: Select
+    1: K.Key_Escape,   # B / Circle: Back
+    6: K.Key_Home,     # Select / Share
+    7: K.Key_Home,     # Start / Options
 }
 
 STICK_THRESHOLD = 0.6
@@ -31,20 +36,13 @@ class GamepadBridge(QObject):
         super().__init__(parent)
 
         self.target = target
+        self.pg = None
         self.available = False
 
-        self.pg = None
         self._sticks = {}
         self._joys = []
-        self._timer = None
 
         try:
-            os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
-            os.environ.setdefault(
-                "SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1"
-            )
-            os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
-
             import pygame
 
             self.pg = pygame
@@ -52,51 +50,113 @@ class GamepadBridge(QObject):
             pygame.display.init()
             pygame.joystick.init()
 
-            for index in range(pygame.joystick.get_count()):
-                joystick = pygame.joystick.Joystick(index)
-                joystick.init()
-                self._joys.append(joystick)
+            self._connect_existing_controllers()
 
             self.available = True
 
+            print(
+                f"Gamepad bridge ready. "
+                f"Controllers detected: {len(self._joys)}"
+            )
+
         except Exception as error:
-            print(f"Controller unavailable: {error}")
+            print(f"Controller initialization failed: {error}")
             return
 
-        # Independently owned timer; the bridge retains its reference.
-        self._timer = QTimer()
+        # Timer belongs to the GamepadBridge QObject.
+        self._timer = QTimer(self)
         self._timer.setInterval(POLL_INTERVAL)
         self._timer.timeout.connect(self._poll)
         self._timer.start()
 
+    def _connect_existing_controllers(self):
+        """Initialize controllers already connected."""
+
+        pg = self.pg
+
+        for index in range(pg.joystick.get_count()):
+            try:
+                joystick = pg.joystick.Joystick(index)
+                joystick.init()
+                self._joys.append(joystick)
+
+                print(
+                    f"Controller connected: {joystick.get_name()}"
+                )
+
+            except Exception as error:
+                print(f"Could not initialize controller: {error}")
+
     def _send(self, key):
-        """Send keyboard input to the active application target."""
+        """Send a press and release to the active application."""
 
         web = getattr(self.target, "web", None)
 
         if web is not None:
-            target = QApplication.focusWidget() or web
+            recipient = QApplication.focusWidget() or web
         else:
-            target = self.target
+            recipient = self.target
 
-        if target is None:
+        if recipient is None:
             return
 
-        for event_type in (
+        press = QKeyEvent(
             QEvent.Type.KeyPress,
+            key,
+            Qt.KeyboardModifier.NoModifier,
+        )
+
+        release = QKeyEvent(
             QEvent.Type.KeyRelease,
-        ):
-            QApplication.postEvent(
-                target,
-                QKeyEvent(
-                    event_type,
-                    key,
-                    Qt.KeyboardModifier.NoModifier,
-                ),
-            )
+            key,
+            Qt.KeyboardModifier.NoModifier,
+        )
+
+        QApplication.postEvent(recipient, press)
+        QApplication.postEvent(recipient, release)
+
+    def _handle_hat(self, event):
+        x, y = event.value
+
+        if x > 0:
+            self._send(K.Key_Right)
+        elif x < 0:
+            self._send(K.Key_Left)
+
+        if y > 0:
+            self._send(K.Key_Down)
+        elif y < 0:
+            self._send(K.Key_Up)
+
+    def _handle_axis(self, event):
+        if event.axis not in (0, 1):
+            return
+
+        state = (
+            0
+            if abs(event.value) < STICK_THRESHOLD
+            else (1 if event.value > 0 else -1)
+        )
+
+        previous = self._sticks.get(event.axis, 0)
+
+        if state == previous:
+            return
+
+        self._sticks[event.axis] = state
+
+        if state == 0:
+            return
+
+        if event.axis == 0:
+            key = K.Key_Right if state > 0 else K.Key_Left
+        else:
+            key = K.Key_Down if state > 0 else K.Key_Up
+
+        self._send(key)
 
     def _poll(self):
-        """Read controller events and translate them into keyboard input."""
+        """Poll pygame events on the Qt GUI thread."""
 
         if not self.available or self.pg is None:
             return
@@ -113,28 +173,28 @@ class GamepadBridge(QObject):
                     joystick.init()
                     self._joys.append(joystick)
 
+                    print(
+                        f"Controller connected: {joystick.get_name()}"
+                    )
+
                 elif event.type == pg.JOYDEVICEREMOVED:
                     self._sticks.clear()
 
-                    self._joys = [
-                        joystick
-                        for joystick in self._joys
-                        if joystick.get_instance_id()
-                        != event.instance_id
-                    ]
+                    remaining = []
+
+                    for joystick in self._joys:
+                        if (
+                            joystick.get_instance_id()
+                            != event.instance_id
+                        ):
+                            remaining.append(joystick)
+
+                    self._joys = remaining
+
+                    print("Controller disconnected")
 
                 elif event.type == pg.JOYHATMOTION:
-                    x, y = event.value
-
-                    if x:
-                        self._send(
-                            K.Key_Right if x > 0 else K.Key_Left
-                        )
-
-                    if y:
-                        self._send(
-                            K.Key_Up if y > 0 else K.Key_Down
-                        )
+                    self._handle_hat(event)
 
                 elif event.type == pg.JOYBUTTONDOWN:
                     key = BUTTON_MAP.get(event.button)
@@ -142,35 +202,8 @@ class GamepadBridge(QObject):
                     if key is not None:
                         self._send(key)
 
-                elif (
-                    event.type == pg.JOYAXISMOTION
-                    and event.axis in (0, 1)
-                ):
-                    state = (
-                        0
-                        if abs(event.value) < STICK_THRESHOLD
-                        else (1 if event.value > 0 else -1)
-                    )
-
-                    previous = self._sticks.get(event.axis, 0)
-
-                    if state and state != previous:
-                        if event.axis == 0:
-                            key = (
-                                K.Key_Right
-                                if state > 0
-                                else K.Key_Left
-                            )
-                        else:
-                            key = (
-                                K.Key_Down
-                                if state > 0
-                                else K.Key_Up
-                            )
-
-                        self._send(key)
-
-                    self._sticks[event.axis] = state
+                elif event.type == pg.JOYAXISMOTION:
+                    self._handle_axis(event)
 
         except Exception as error:
             print(f"Gamepad polling error: {error}")
@@ -180,7 +213,6 @@ class GamepadBridge(QObject):
 
         if self._timer is not None:
             self._timer.stop()
-            self._timer.timeout.disconnect()
             self._timer = None
 
         for joystick in self._joys:
@@ -191,4 +223,12 @@ class GamepadBridge(QObject):
 
         self._joys.clear()
         self._sticks.clear()
+
+        if self.pg is not None:
+            try:
+                self.pg.joystick.quit()
+                self.pg.display.quit()
+            except Exception:
+                pass
+
         self.available = False

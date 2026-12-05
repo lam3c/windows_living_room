@@ -28,9 +28,7 @@ def main() -> int:
 
     fullscreen = "--fullscreen" in sys.argv
 
-    # Scale the interface against its 1920x1080 design reference.
-    screen = app.primaryScreen()
-    screen_height = screen.size().height()
+    screen_height = app.primaryScreen().size().height()
 
     if fullscreen:
         theme.set_scale(screen_height / 1080)
@@ -40,13 +38,16 @@ def main() -> int:
     theme.apply_palette(app)
 
     from app.main_window import MainWindow
+    from app.gamepad import GamepadBridge
 
-    # Create the application window.
     win = MainWindow()
 
-    # TEMPORARILY DISABLED:
-    # GamepadBridge initialization is isolated while diagnosing startup.
-    # Do not remove the controller implementation from app/gamepad.py.
+    # Initialize controller as a child of the main window.
+    gamepad = GamepadBridge(win, parent=win)
+    win.gamepad = gamepad
+
+    # Clean up controller resources when the application exits.
+    app.aboutToQuit.connect(gamepad.shutdown)
 
     if fullscreen:
         win.setCursor(Qt.CursorShape.BlankCursor)
