@@ -1,8 +1,9 @@
 """Main window: page navigation, mouse input and embedded web apps."""
 
-from PySide6.QtCore import QTimer, Qt
+from PySide6.QtCore import QEvent, QTimer, Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
+    QApplication,
     QLabel,
     QMainWindow,
     QStackedWidget,
@@ -138,6 +139,11 @@ class MainWindow(QMainWindow):
         self.web = None
 
         self._focus_page()
+        
+        #Capture fullscreen keyboard controls across the entire application.
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
 
     # Current page
 
@@ -228,18 +234,45 @@ class MainWindow(QMainWindow):
 
         elif index == PROFILE:
             self.show_toast("Profile — coming soon")
+            
+            
+    #Fullscreen management
+    
+    def toggle_fullscreen(self):
+        if self.isFullScreen():
+            self.showNormal()
+            self.unsetCursor()
+            self.activateWindow()
+        else:
+            self.showFullScreen()
+            self.setCursor(Qt.CursorShape.BlankCursor)
+            
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Type.KeyPress:
+            key = event.key()
+            
+            if event.isAutoRepeat():
+                return False
+            
+            # F11 toggles fullscreen from anywhere, including WebEngine.
+            if key == K.Key_F11:
+                self.toggle_fullscreen()
+                return True
+            
+            # ESC exits fullscreen without closing the current page.
+            if key == K.Key_Escape and self.isFullScreen():
+                self.showNormal()
+                self.unsetCursor()
+                self.activateWindow()
+                return True
+            
+            return super().eventFilter(watched, event)
+    
+    
+    
 
     # Keyboard navigation
 
-    def keyPressEvent(self, event):
-        key = event.key()
-
-        if key == K.Key_F11:
-            self.setWindowState(
-                self.windowState()
-                ^ Qt.WindowState.WindowFullScreen
-            )
-            return
 
         if self.nav_focused:
 

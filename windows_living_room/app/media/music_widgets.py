@@ -648,16 +648,15 @@ class SearchField(QLineEdit):
 
 # ------------------------------------------------------------------------- track list
 
-class TrackList(QWidget):
-    """Virtualised, smooth-scrolling song list with cover thumbnails.
 
-    Only visible rows are painted, so libraries with thousands of songs stay fast.
-    """
+class TrackList(QWidget):
+    """Virtualised music library with smooth mouse and controller scrolling."""
 
     activated = Signal(int)
 
     def __init__(self, parent=None):
         super().__init__(parent)
+
         self.tracks = []
         self.cursor = 0
         self.playing_path = None
@@ -677,8 +676,10 @@ class TrackList(QWidget):
         self._phase = 0.0
 
         self._anim = QVariantAnimation(self)
-        self._anim.setDuration(240)
-        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._anim.setDuration(220)
+        self._anim.setEasingCurve(
+            QEasingCurve.Type.OutCubic
+        )
         self._anim.valueChanged.connect(self._on_scroll)
 
         self._eq = QTimer(self)
@@ -686,7 +687,623 @@ class TrackList(QWidget):
         self._eq.timeout.connect(self._tick)
 
         self.setMouseTracking(True)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Expanding,
+        )
+
+    # Data
+
+    def set_tracks(self, tracks):
+
+        self.tracks = tracks
+        self.cursor = 0
+        self._hover = -1
+
+        self._anim.stop()
+
+        self._scroll = 0.0
+        self._target = 0.0
+
+        self.update()
+
+    def set_playing(self, path, playing):
+
+        self.playing_path = path
+        self.is_playing = playing
+
+        if playing and path:
+            self._eq.start()
+        else:
+            self._eq.stop()
+
+        self.update()
+
+    def set_zone_focus(self, on):
+
+        if on != self.zone_focus:
+            self.zone_focus = on
+            self.update()
+
+    def current_index(self):
+
+        if 0 <= self.cursor < len(self.tracks):
+            return self.cursor
+
+        return -1
+
+    def index_of(self, path):
+
+        for i, track in enumerate(self.tracks):
+            if track.path == path:
+                return i
+
+        return -1
+
+    # Scrolling
+
+    def _max_scroll(self):
+
+        content_height = (
+            2 * self.M
+            + len(self.tracks) * self.stride
+            - self.gap
+        )
+
+        return max(
+            0.0,
+            content_height - self.height(),
+        )
+
+    def _on_scroll(self, value):
+
+        self._scroll = float(value)
+        self.update()
+
+    def _animate_to(self, target):
+
+        target = max(
+            0.0,
+            min(self._max_scroll(), target),
+        )
+
+        self._target = target
+
+        if abs(target - self._scroll) < 0.5:
+            return
+
+        self._anim.stop()
+
+        self._anim.setStartValue(self._scroll)
+        self._anim.setEndValue(target)
+
+        self._anim.start()
+
+    def reveal(self, index):
+
+        if not 0 <= index < len(self.tracks):
+            return
+
+        top = self.M + index * self.stride
+        bottom = top + self.row_h
+
+        margin = S(14)
+
+        target = self._target
+
+        if top - margin < target:
+
+            target = top - margin
+
+        elif bottom + margin > target + self.height():
+
+            target = bottom + margin - self.height()
+
+        self._animate_to(target)
+
+    def move(self, delta):
+
+        if not self.tracks:
+            return
+
+        self.cursor = max(
+            0,
+            min(
+                len(self.tracks) - 1,
+                self.cursor + delta,
+            ),
+        )
+
+        self.reveal(self.cursor)
+        self.update()
+
+    def set_cursor(self, index):
+
+        if not self.tracks:
+            return
+
+        self.cursor = max(
+            0,
+            min(len(self.tracks) - 1, index),
+        )
+
+        self.reveal(self.cursor)
+        self.update()
+
+    def resizeEvent(self, event):
+
+        super().resizeEvent(event)
+
+        maximum = self._max_scroll()
+
+        self._scroll = max(
+            0.0,
+            min(maximum, self._scroll),
+        )
+
+        self._target = max(
+            0.0,
+            min(maximum, self._target),
+        )
+
+        self.update()
+
+    def rows_per_page(self):
+
+        return max(
+            1,
+            int(self.height() // self.stride) - 1,
+        )
+
+    def _tick(self):
+
+        if self.is_playing:
+            self._phase += 0.55
+            self.update()
+
+    # Mouse
+
+    def _index_at(self, y):
+
+        relative = y + self._scroll - self.M
+
+        if relative < 0:
+            return -1
+
+        index = int(relative // self.stride)
+
+        if (
+            relative - index * self.stride > self.row_h
+            or index >= len(self.tracks)
+        ):
+            return -1
+
+        return index
+
+    def wheelEvent(self, event):
+
+        # Support both conventional mouse wheels and touchpads.
+        pixel_delta = event.pixelDelta().y()
+        angle_delta = event.angleDelta().y()
+
+        if pixel_delta:
+            distance = pixel_delta
+        elif angle_delta:
+            distance = (
+                angle_delta / 120 * self.stride * 1.6
+            )
+        else:
+            event.ignore()
+            return
+
+        self._animate_to(self._target - distance)
+
+        event.accept()
+
+    def mouseMoveEvent(self, event):
+
+        index = self._index_at(event.position().y())
+
+        if index != self._hover:
+
+            self._hover = index
+
+            self.setCursor(
+                Qt.CursorShape.PointingHandCursor
+                if index >= 0
+                else Qt.CursorShape.ArrowCursor
+            )
+
+            self.update()
+
+    def leaveEvent(self, event):
+
+        self._hover = -1
+        self.update()
+
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event):
+
+        if event.button() == Qt.MouseButton.LeftButton:
+
+            self._press = self._index_at(
+                event.position().y()
+            )
+
+            event.accept()
+            return
+
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+
+        if event.button() == Qt.MouseButton.LeftButton:
+
+            index = self._index_at(
+                event.position().y()
+            )
+
+            if index >= 0 and index == self._press:
+
+                self.cursor = index
+                self.activated.emit(index)
+                self.update()
+
+            self._press = -1
+
+            event.accept()
+            return
+
+        super().mouseReleaseEvent(event)
+
+    # Painting
+
+    def paintEvent(self, event):
+
+        p = QPainter(self)
+
+        p.setRenderHint(
+            QPainter.RenderHint.Antialiasing
+        )
+
+        p.setRenderHint(
+            QPainter.RenderHint.SmoothPixmapTransform
+        )
+
+        p.setRenderHint(
+            QPainter.RenderHint.TextAntialiasing
+        )
+
+        w, h = self.width(), self.height()
+
+        if not self.tracks:
+
+            p.setPen(theme.MUTED)
+            p.setFont(font(24))
+
+            p.drawText(
+                QRectF(S(40), 0, w - S(80), h),
+                int(
+                    Qt.AlignmentFlag.AlignCenter
+                    | Qt.TextFlag.TextWordWrap
+                ),
+                self.empty_text,
+            )
+
+            return
+
+        n = len(self.tracks)
+
+        first = max(
+            0,
+            int((self._scroll - self.M) // self.stride),
+        )
+
+        last = min(
+            n - 1,
+            int(
+                (self._scroll + h - self.M)
+                // self.stride
+            ) + 1,
+        )
+
+        row_w = w - 2 * self.M - S(12)
+        radius = S(18)
+        thumb = S(62)
+        pad = S(14)
+
+        title_font = font(21, QFont.Weight.DemiBold)
+        sub_font = font(17)
+        dur_font = font(18)
+
+        title_fm = QFontMetrics(title_font)
+        sub_fm = QFontMetrics(sub_font)
+        dur_fm = QFontMetrics(dur_font)
+
+        for i in range(first, last + 1):
+
+            track = self.tracks[i]
+
+            y = (
+                self.M
+                + i * self.stride
+                - self._scroll
+            )
+
+            rect = QRectF(
+                self.M,
+                y,
+                row_w,
+                self.row_h,
+            )
+
+            playing = track.path == self.playing_path
+            cursor = i == self.cursor
+            hover = i == self._hover
+
+            if playing:
+
+                bg = mix(
+                    QColor(22, 24, 29, 232),
+                    theme.ACCENT,
+                    0.20,
+                )
+
+            elif cursor or hover:
+
+                bg = QColor(36, 40, 50, 244)
+
+            else:
+
+                bg = QColor(22, 24, 29, 214)
+
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(bg)
+
+            p.drawRoundedRect(
+                rect,
+                radius,
+                radius,
+            )
+
+            # Cover thumbnail
+
+            t_rect = QRectF(
+                rect.left() + pad,
+                rect.center().y() - thumb / 2,
+                thumb,
+                thumb,
+            )
+
+            pm = track_pixmap(
+                track,
+                thumb * 2,
+            )
+
+            if pm is not None:
+                draw_rounded_pixmap(
+                    p,
+                    t_rect,
+                    pm,
+                    S(11),
+                )
+
+            if playing:
+                self._draw_equalizer(p, t_rect)
+
+            # Track information
+
+            tx = t_rect.right() + S(20)
+
+            dur_text = (
+                fmt_time(track.duration_ms)
+                if track.duration
+                else ""
+            )
+
+            dur_w = (
+                dur_fm.horizontalAdvance(dur_text)
+                if dur_text
+                else 0
+            )
+
+            text_w = (
+                rect.right()
+                - S(24)
+                - dur_w
+                - S(20)
+                - tx
+            )
+
+            p.setFont(title_font)
+
+            p.setPen(
+                mix(theme.TEXT, theme.ACCENT, 0.45)
+                if playing
+                else theme.TEXT
+            )
+
+            p.drawText(
+                QRectF(
+                    tx,
+                    rect.top() + S(13),
+                    text_w,
+                    S(30),
+                ),
+                int(
+                    Qt.AlignmentFlag.AlignLeft
+                    | Qt.AlignmentFlag.AlignVCenter
+                ),
+                title_fm.elidedText(
+                    track.title,
+                    Qt.TextElideMode.ElideRight,
+                    int(text_w),
+                ),
+            )
+
+            bits = [
+                b for b in (
+                    track.artist if track.has_artist else "",
+                    track.album if track.has_album else "",
+                )
+                if b
+            ]
+
+            p.setFont(sub_font)
+            p.setPen(theme.MUTED)
+
+            p.drawText(
+                QRectF(
+                    tx,
+                    rect.top() + S(44),
+                    text_w,
+                    S(26),
+                ),
+                int(
+                    Qt.AlignmentFlag.AlignLeft
+                    | Qt.AlignmentFlag.AlignVCenter
+                ),
+                sub_fm.elidedText(
+                    "  ·  ".join(bits) or "Unknown artist",
+                    Qt.TextElideMode.ElideRight,
+                    int(text_w),
+                ),
+            )
+
+            if dur_text:
+
+                p.setFont(dur_font)
+                p.setPen(theme.MUTED)
+
+                p.drawText(
+                    QRectF(
+                        rect.right() - S(24) - dur_w,
+                        rect.top(),
+                        dur_w,
+                        rect.height(),
+                    ),
+                    int(
+                        Qt.AlignmentFlag.AlignRight
+                        | Qt.AlignmentFlag.AlignVCenter
+                    ),
+                    dur_text,
+                )
+
+            # Focus ring
+
+            if cursor:
+
+                if self.zone_focus:
+
+                    _draw_ring(
+                        p,
+                        rect,
+                        radius,
+                        1.0,
+                    )
+
+                else:
+
+                    ring = QColor(theme.ACCENT)
+                    ring.setAlpha(110)
+
+                    p.setPen(
+                        QPen(ring, max(1.5, S(2)))
+                    )
+
+                    p.setBrush(
+                        Qt.BrushStyle.NoBrush
+                    )
+
+                    p.drawRoundedRect(
+                        rect,
+                        radius,
+                        radius,
+                    )
+
+        # Scroll indicator
+
+        maximum = self._max_scroll()
+
+        if maximum > 0:
+
+            bar_h = max(
+                S(40),
+                h * h / (maximum + h),
+            )
+
+            bar_y = (
+                self._scroll / maximum
+            ) * (h - bar_h)
+
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(255, 255, 255, 55))
+
+            p.drawRoundedRect(
+                QRectF(
+                    w - S(8),
+                    bar_y,
+                    S(4),
+                    bar_h,
+                ),
+                S(2),
+                S(2),
+            )
+
+    def _draw_equalizer(self, p, rect):
+
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(0, 0, 0, 135))
+
+        path = QPainterPath()
+        path.addRoundedRect(
+            rect,
+            S(11),
+            S(11),
+        )
+
+        p.fillPath(
+            path,
+            QColor(0, 0, 0, 135),
+        )
+
+        bar_w = S(6)
+        gap = S(5)
+
+        total = 3 * bar_w + 2 * gap
+
+        x = rect.center().x() - total / 2
+        base = rect.center().y() + S(14)
+
+        p.setBrush(QColor(255, 255, 255))
+
+        for i in range(3):
+
+            level = (
+                0.5 + 0.5 * math.sin(
+                    self._phase + i * 1.9
+                )
+                if self.is_playing
+                else 0.3
+            )
+
+            bh = S(8) + S(22) * level
+
+            p.drawRoundedRect(
+                QRectF(
+                    x + i * (bar_w + gap),
+                    base - bh,
+                    bar_w,
+                    bh,
+                ),
+                S(2),
+                S(2),
+            )
+
+
+
 
     # Data
 

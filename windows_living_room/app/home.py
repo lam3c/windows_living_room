@@ -236,6 +236,17 @@ class HomeScreen(QWidget):
     def _show_status(self, message: str) -> None:
         self.status.setText(message)
         self.status.show()
+        
+    def _scroll_to(self, group):
+        if not self.rows:
+            return
+
+        target = max(0, group.y() - S(120))
+
+        if self.scroll.verticalScrollBar().value() == target:
+            return
+
+        self.scroll.ensureWidgetVisible(group, 0, S(120))
 
     # ---------------------------------------------------------
     # Dynamic movie rows
@@ -485,24 +496,30 @@ class HomeScreen(QWidget):
         group.set_focus(self.c)
 
         self._scroll_to(group)
+        
+    
+def _scroll_to(self, group: QWidget) -> None:
 
-    def _scroll_to(self, group: QWidget) -> None:
+    bar = self.scroll.verticalScrollBar()
 
-        bar = self.scroll.verticalScrollBar()
+    # Keep the selected row visible below the navigation bar.
+    top_margin = S(120)
 
-        target = (
-            max(0, group.y() - self.rows[0].y())
-            if self.r > 0 and self.rows
-            else 0
-        )
+    target = max(
+        0,
+        group.y() - top_margin,
+    )
 
-        target = min(target, bar.maximum())
+    target = min(
+        target,
+        bar.maximum(),
+    )
 
-        if target != bar.value():
+    if target != bar.value():
 
-            self._vanim.stop()
+        self._vanim.stop()
 
-            self._vanim.setStartValue(bar.value())
-            self._vanim.setEndValue(target)
+        self._vanim.setStartValue(bar.value())
+        self._vanim.setEndValue(target)
 
-            self._vanim.start()
+        self._vanim.start()

@@ -10,8 +10,10 @@ PATH = DIR / "config.json"
 
 # A smart-TV browser identity makes youtube.com/tv serve its big-screen interface.
 TV_USER_AGENT = (
-    "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) 76.0.3809.146/6.0 TV Safari/537.36"
+    "Mozilla/5.0 (SMART-TV; Linux; Tizen 10.0)"
+    "AppleWebKit/537.36 (KHTML, like Gecko)"
+    "SamsungBrowser/9.0 Chrome/130.0.6723.116"
+    "TV Safari/537.36"
 )
 
 DEFAULTS = {

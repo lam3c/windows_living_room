@@ -152,12 +152,35 @@ class WebApp(QWidget):
         # Open the requested website
         print(f"Opening web app: {url}")
         self.view.load(QUrl(url))
-
+    
+    
+    
     def _on_load_finished(self, success: bool):
         print(
             f"Web page loaded: {success} | "
             f"{self.view.url().toString()}"
         )
+
+        script = """
+            (() => {
+                const images = Array.from(document.images || []).slice(0, 20);
+                return images.map((image) => ({
+                    src: image.currentSrc || image.src,
+                    width: image.naturalWidth,
+                    height: image.naturalHeight,
+                    complete: image.complete
+                }));
+            })()
+        """
+
+        self.page.runJavaScript(
+            script,
+            lambda result: print("YOUTUBE IMAGE DIAGNOSTICS:", result)
+        )
+
+    def _on_javascript_result(self, result) -> None:
+        """Report diagnostics returned by the browser page."""
+        print(f"Web page diagnostics: {result}")
 
     def focus_in(self) -> None:
         """Give keyboard input to the browser."""
