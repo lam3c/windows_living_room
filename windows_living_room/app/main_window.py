@@ -1,4 +1,3 @@
-
 """Main window: page navigation, mouse input and embedded web apps."""
 
 from PySide6.QtCore import QTimer, Qt
@@ -13,7 +12,10 @@ from PySide6.QtWidgets import (
 
 from . import config, theme
 from .home import HomeScreen
+from .media.page import MusicPage
+from .media.player import MediaPlayer
 from .movies.page import MoviesPage
+from .movies.tmdb import TmdbClient
 from .navbar import (
     PROFILE,
     SEARCH,
@@ -22,10 +24,6 @@ from .navbar import (
     NavBar,
 )
 from .theme import S, font
-from .movies.tmdb import TmdbClient
-
-from .media.player import MediaPlayer
-from .media.page import MusicPage
 
 
 K = Qt.Key
@@ -39,19 +37,10 @@ class Placeholder(QWidget):
 
         layout = QVBoxLayout(self)
 
-        label = QLabel(
-            f"{name}\nComing next"
-        )
-
-        label.setAlignment(
-            Qt.AlignmentFlag.AlignCenter
-        )
-
+        label = QLabel(f"{name}\nComing next")
+        label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         label.setFont(font(40, QFont.Weight.DemiBold))
-
-        label.setStyleSheet(
-            f"color:{theme.MUTED.name()}"
-        )
+        label.setStyleSheet(f"color:{theme.MUTED.name()}")
 
         layout.addWidget(label)
 
@@ -77,9 +66,7 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
 
-        self.setWindowTitle(
-            "Windows Living Room"
-        )
+        self.setWindowTitle("Windows Living Room")
 
         root = QWidget()
 
@@ -87,74 +74,65 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
 
         self.stack = QStackedWidget()
-
         layout.addWidget(self.stack)
 
         self.setCentralWidget(root)
-        
-        # Shared TMDB client
-                
-        self.tmdb = TmdbClient(self)
 
-        # Pages
-        
-        self.home = HomeScreen(client=self.tmdb)
-        self.movies = MoviesPage(client=self.tmdb)
-        self.movies.activated.connect(
-            self._on_movie_activated
-        )
-        
+        # Shared services
+
+        self.tmdb = TmdbClient(self)
         self.player = MediaPlayer(self)
+
+        # Pages (order must match TABS in navbar.py)
+
+        self.home = HomeScreen(client=self.tmdb)
+        self.home.activated.connect(self._on_activated)
+
+        self.movies = MoviesPage(client=self.tmdb)
+        self.movies.activated.connect(self._on_movie_activated)
+
         self.music = MusicPage(self.player)
-        
+
         self.pages = [
-            self.home,
-            self.movies,
-            Placeholder("Series"),
-            Placeholder("Live"),
-            self.music,
-            Placeholder("Games"),
-            Placeholder("Apps"),
-            Placeholder("Library"),
+            self.home,                  # For you
+            self.movies,                # Movies
+            Placeholder("Series"),      # Series
+            Placeholder("Live"),        # Live
+            self.music,                 # Music
+            Placeholder("Games"),       # Games
+            Placeholder("Apps"),        # Apps
+            Placeholder("Library"),     # Library
         ]
+
+        # Every page must live in the stack or nothing is drawn.
+        for page in self.pages:
+            self.stack.addWidget(page)
 
         # Navigation bar
 
         self.nav = NavBar(root)
-
-        self.nav.activated.connect(
-            self._on_nav_activated
-        )
+        self.nav.activated.connect(self._on_nav_activated)
 
         self.home.scrolled.connect(
-            lambda value: self.nav.set_bg(
-                value / S(260)
-            )
+            lambda value: self.nav.set_bg(value / S(260))
         )
 
         # Toast notifications
 
         self.toast = QLabel(self)
-
-        self.toast.setFont(
-            font(22)
-        )
-
+        self.toast.setFont(font(22))
         self.toast.setStyleSheet(
             f"background:{theme.SURFACE_HI.name()};"
             f"color:white;"
             f"padding:{S(14)}px {S(28)}px;"
             f"border-radius:{S(14)}px"
         )
-
         self.toast.hide()
 
         self._toast_timer = QTimer(self)
         self._toast_timer.setSingleShot(True)
         self._toast_timer.setInterval(2200)
-        self._toast_timer.timeout.connect(
-            self.toast.hide
-        )
+        self._toast_timer.timeout.connect(self.toast.hide)
 
         self.nav_focused = False
         self.web = None
@@ -170,7 +148,6 @@ class MainWindow(QMainWindow):
     # Layout
 
     def _place_nav(self):
-
         root = self.centralWidget()
 
         self.nav.setGeometry(
@@ -183,21 +160,16 @@ class MainWindow(QMainWindow):
         self.nav.raise_()
 
     def resizeEvent(self, event):
-
         super().resizeEvent(event)
-
         self._place_nav()
 
     def showEvent(self, event):
-
         super().showEvent(event)
-
         self._place_nav()
 
     # Focus management
 
     def _focus_nav(self):
-
         if self.nav_focused:
             return
 
@@ -211,7 +183,6 @@ class MainWindow(QMainWindow):
         self.nav.update()
 
     def _focus_page(self):
-
         self.nav_focused = False
 
         self.nav.set_focused(False)
@@ -219,17 +190,13 @@ class MainWindow(QMainWindow):
         self.page.focus_in()
 
     def _show_selected(self):
-
-        self.stack.setCurrentIndex(
-            self.nav.selected
-        )
+        self.stack.setCurrentIndex(self.nav.selected)
 
         self.nav.set_bg(
             1.0 if self.nav.selected != 0 else 0.0
         )
 
     def _select_tab(self, tab_index: int):
-
         if not 0 <= tab_index < len(self.pages):
             return
 
@@ -248,55 +215,39 @@ class MainWindow(QMainWindow):
     # Mouse navigation
 
     def _on_nav_activated(self, index: int):
-
         self.nav.index = index
 
         if 1 <= index <= len(TABS):
-
             self._select_tab(index - 1)
 
         elif index == SEARCH:
-
-            self.show_toast(
-                "Search — coming soon"
-            )
+            self.show_toast("Search — coming soon")
 
         elif index == SETTINGS:
-
-            self.show_toast(
-                "Settings — coming soon"
-            )
+            self.show_toast("Settings — coming soon")
 
         elif index == PROFILE:
-
-            self.show_toast(
-                "Profile — coming soon"
-            )
+            self.show_toast("Profile — coming soon")
 
     # Keyboard navigation
 
     def keyPressEvent(self, event):
-
         key = event.key()
 
         if key == K.Key_F11:
-
             self.setWindowState(
                 self.windowState()
                 ^ Qt.WindowState.WindowFullScreen
             )
-
             return
 
         if self.nav_focused:
 
             if key == K.Key_Left:
-
                 self.nav.move(-1)
                 self._show_selected()
 
             elif key == K.Key_Right:
-
                 self.nav.move(1)
                 self._show_selected()
 
@@ -305,7 +256,6 @@ class MainWindow(QMainWindow):
                 K.Key_Escape,
                 K.Key_Backspace,
             ):
-
                 self._focus_page()
 
             elif key in (
@@ -313,13 +263,11 @@ class MainWindow(QMainWindow):
                 K.Key_Enter,
                 K.Key_Space,
             ):
-
                 if self.nav.index in (
                     SEARCH,
                     SETTINGS,
                     PROFILE,
                 ):
-
                     names = {
                         SEARCH: "Search",
                         SETTINGS: "Settings",
@@ -331,7 +279,6 @@ class MainWindow(QMainWindow):
                     )
 
                 else:
-
                     self._focus_page()
 
             return
@@ -346,13 +293,11 @@ class MainWindow(QMainWindow):
             K.Key_Escape,
             K.Key_Backspace,
         ):
-
             self._focus_nav()
 
     # Embedded web apps
 
     def _open_web(self, key: str, url: str):
-
         if self.web is not None:
             return
 
@@ -360,16 +305,13 @@ class MainWindow(QMainWindow):
             from .webview import WebApp
 
         except ImportError:
-
             self.show_toast(
                 "Install WebEngine: "
                 "pip install PySide6-Addons"
             )
-
             return
 
         try:
-
             settings = config.load()
 
             self.page.focus_out()
@@ -381,15 +323,10 @@ class MainWindow(QMainWindow):
                 parent=self.stack,
             )
 
-            self.web.closed.connect(
-                self._close_web
-            )
+            self.web.closed.connect(self._close_web)
 
             self.stack.addWidget(self.web)
-
-            self.stack.setCurrentWidget(
-                self.web
-            )
+            self.stack.setCurrentWidget(self.web)
 
             self.nav.hide()
 
@@ -412,7 +349,6 @@ class MainWindow(QMainWindow):
             print(f"Web app error: {error}")
 
     def _close_web(self):
-
         if self.web is None:
             return
 
@@ -424,9 +360,7 @@ class MainWindow(QMainWindow):
         web.shutdown()
         web.deleteLater()
 
-        self.stack.setCurrentIndex(
-            self.nav.selected
-        )
+        self.stack.setCurrentIndex(self.nav.selected)
 
         self.nav.show()
 
@@ -437,18 +371,14 @@ class MainWindow(QMainWindow):
     # Selected home-screen items
 
     def _on_activated(self, item):
-
         app_key = item.title.casefold()
 
         if (
             item.kind == "app"
             and app_key in self.WEB_APPS
         ):
-
             key, url = self.WEB_APPS[app_key]
-
             self._open_web(key, url)
-
             return
 
         verb = (
@@ -457,12 +387,9 @@ class MainWindow(QMainWindow):
             else "Playing"
         )
 
-        self.show_toast(
-            f"{verb}: {item.title}"
-        )
+        self.show_toast(f"{verb}: {item.title}")
 
     def _on_movie_activated(self, movie):
-
         self.show_toast(
             f"{movie.title} - details coming next"
         )
@@ -470,7 +397,6 @@ class MainWindow(QMainWindow):
     # Toast
 
     def show_toast(self, message: str):
-
         self.toast.setText(message)
 
         self.toast.adjustSize()

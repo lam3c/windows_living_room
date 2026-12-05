@@ -1,4 +1,3 @@
-
 """Home screen with live TMDB content and TV-style navigation."""
 
 from PySide6.QtCore import (
@@ -51,7 +50,8 @@ class HomeScreen(QWidget):
         self._hero_movie = None
         self._featured_movies = []
         self._featured_index = -1
-        
+
+        # Hero carousel: cycles through featured movies.
         self._hero_timer = QTimer(self)
         self._hero_timer.setInterval(7000)
         self._hero_timer.timeout.connect(self._next_featured_movie)
@@ -76,10 +76,7 @@ class HomeScreen(QWidget):
         content = QWidget()
         self.col = QVBoxLayout(content)
 
-        self.col.setContentsMargins(
-            0, 0, 0, S(120)
-        )
-
+        self.col.setContentsMargins(0, 0, 0, S(120))
         self.col.setSpacing(S(14))
 
         self.hero = Hero(HERO_DEFAULT)
@@ -94,6 +91,7 @@ class HomeScreen(QWidget):
         self.col.addWidget(self.status)
         self.status.hide()
 
+        # Permanent rows (for example "Your apps").
         self.rows = []
 
         for title, kind, items in HOME_ROWS:
@@ -101,6 +99,8 @@ class HomeScreen(QWidget):
             self.rows.append(row)
             self.col.addWidget(row)
             self._connect_row(row)
+
+        self._permanent_rows = list(self.rows)
 
         self.col.addStretch(1)
 
@@ -178,24 +178,23 @@ class HomeScreen(QWidget):
         if movies:
             self._add_category_row(name, movies)
 
-        #Add unique movies to the featured carousel.
+        # Add unique movies to the featured carousel.
         existing_ids = {
             movie.id for movie in self._featured_movies
         }
-        
+
         for movie in movies:
             if movie.id not in existing_ids:
                 self._featured_movies.append(movie)
                 existing_ids.add(movie.id)
-                
-            # Start automatically when the first movies arrive.
-            if self._featured_index == -1:
-                self._featured_index = 0
-                
+
+        # Start the carousel once the first movies arrive.
+        if self._featured_movies and self._featured_index == -1:
+            self._featured_index = 0
             self._set_hero_movie(self._featured_movies[0])
             self._hero_timer.start()
-            
-            self._finish_loading()
+
+        self._finish_loading()
 
     def _on_error(self, error: TmdbError) -> None:
 
@@ -266,14 +265,19 @@ class HomeScreen(QWidget):
             for category, _title in CATEGORIES
         ]
 
-        position = 1 + sum(
+        earlier = sum(
             1
             for category in order
             if category in self._category_rows
             and order.index(category) < order.index(name)
         )
 
-        self.col.insertWidget(position + 2, row)
+        # Layout: hero (0), status (1), permanent rows, then
+        # category rows in CATEGORIES order. This matches the
+        # order used by _rebuild_groups for keyboard navigation.
+        index = 2 + len(self._permanent_rows) + earlier
+
+        self.col.insertWidget(index, row)
 
         self._connect_row(row)
 
@@ -320,36 +324,30 @@ class HomeScreen(QWidget):
             if self.groups and self.r < len(self.groups)
             else self.hero
         )
-        # Keep permanent rows such as your apps
-        self.rows = [
-            row
-            for row in self.rows
-            if row not in self._category_rows.values()
-        ]
-        
+
         category_rows = [
             self._category_rows[name]
             for name, _title in CATEGORIES
             if name in self._category_rows
         ]
-        
-        self.rows = self.rows + category_rows
+
+        self.rows = list(self._permanent_rows) + category_rows
         self.groups = [self.hero] + self.rows
-        
+
         if previous_group in self.groups:
             self.r = self.groups.index(previous_group)
         else:
             self.r = 0
-            
-            
+
         self.c = min(
             self.c,
-            self.groups[self.r].count() -1,
+            self.groups[self.r].count() - 1,
         )
 
     # ---------------------------------------------------------
     # Hero artwork
     # ---------------------------------------------------------
+
     def _next_featured_movie(self) -> None:
 
         if len(self._featured_movies) < 2:
@@ -359,13 +357,10 @@ class HomeScreen(QWidget):
             self._featured_index + 1
         ) % len(self._featured_movies)
 
-        movie = self._featured_movies[
-            self._featured_index
-        ]
+        movie = self._featured_movies[self._featured_index]
 
         self._set_hero_movie(movie)
-            
-            
+
     def _set_hero_movie(self, movie) -> None:
 
         if movie is self._hero_movie:
