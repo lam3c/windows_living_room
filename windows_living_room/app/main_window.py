@@ -16,7 +16,6 @@ from .home import HomeScreen
 from .local_library import LibraryPage, VideoScreen
 from .media.page import MusicPage
 from .media.player import MediaPlayer
-from .movies.page import MoviesPage
 from .movies.tmdb import TmdbClient
 from .intro import LogoClosing
 from .navbar import (
@@ -96,27 +95,21 @@ class MainWindow(QMainWindow):
         # Pages (order must match TABS in navbar.py)
         self.home = HomeScreen(client=self.tmdb)
         self.home.activated.connect(self._on_activated)
-
-        self.movies = MoviesPage(client=self.tmdb)
-        self.movies.activated.connect(self._on_movie_activated)
-
+        
         self.music = MusicPage(self.player)
-
+        
         self.library = LibraryPage(self.music)
+        
         self.library.video_chosen.connect(self._play_video)
+        
         self.library.album_chosen.connect(self._play_album)
-
+        
         self.pages = [
             self.home,
-            self.movies,
-            Placeholder("Series"),
-            Placeholder("Live"),
             self.music,
-            Placeholder("Games"),
-            Placeholder("Apps"),
             self.library,
         ]
-
+        
         for page in self.pages:
             self.stack.addWidget(page)
 

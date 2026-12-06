@@ -143,7 +143,7 @@ class HomeScreen(QWidget):
             row.sizeHint().height() for row in self._permanent_rows
         )
 
-        movie_height = S(380)  # estimate until movies have loaded
+        movie_height = S(290)  # estimate until movies have loaded
 
         for name, _title in CATEGORIES:
             if name in self._category_rows:
@@ -298,7 +298,7 @@ class HomeScreen(QWidget):
 
         row = Row(
             title,
-            "poster",
+            "wide",
             movies[:20],
         )
 
@@ -326,13 +326,16 @@ class HomeScreen(QWidget):
         self._connect_row(row)
 
         for card in row.cards:
-
-            path = card.item.poster_path
-
+            
+            backdrop = getattr(card.item, "backdrop_path", "")
+            path = backdrop or card.item.poster_path
+            
             if path:
+                image_size = "w780" if backdrop else "w342"
+                
                 self.client.image(
                     path,
-                    "w342",
+                    image_size,
                     lambda pixmap, c=card:
                         self._set_poster(c, pixmap),
                 )

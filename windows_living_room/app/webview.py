@@ -18,7 +18,9 @@ from .intro import Curtain
 
 # YouTube TV picks its interface and quality limit partly from this identity.
 YOUTUBE_USER_AGENT = (
-    "Mozilla/5.0 (PlayStation 4 8.52) AppleWebKit/605.1.15 (KHTML, like Gecko)"
+    "Mozilla/5.0 (PlayStation; PlayStation 5/14.10)"
+    "AppleWebKit/605.1.15 (KHTML, like Gecko)"
+    "Version/17.0 Safari/605.1.15"
 )
 
 # Every other site (Netflix, Spotify, ...) gets a normal desktop browser identity.
@@ -75,7 +77,7 @@ class WebApp(QWidget):
             QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies)
 
         if self.youtube:
-            user_agent = config.load().get("youtube_user_agent") or YOUTUBE_USER_AGENT
+            user_agent = YOUTUBE_USER_AGENT
             self._hide_desktop_identity()
         else:
             user_agent = user_agent or DESKTOP_USER_AGENT

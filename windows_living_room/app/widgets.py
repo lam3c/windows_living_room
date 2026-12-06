@@ -305,11 +305,11 @@ class AppTile(_Animated):
         self.item = item
 
         # aw is the slot width (room for the name); ah is the circle's diameter.
-        self.aw = S(190)
-        self.ah = S(150)
+        self.aw = S(170)
+        self.ah = S(130)
 
-        self.M = S(18)
-        self.cap_h = S(40)
+        self.M = S(16)
+        self.cap_h = S(36)
 
         self.setFixedSize(
             self.aw + 2 * self.M,
@@ -470,7 +470,7 @@ class AppTile(_Animated):
                 painter.drawEllipse(circle)
 
                 painter.setPen(QColor(255, 255, 255))
-                painter.setFont(font(44, QFont.Weight.Bold))
+                painter.setFont(font(38, QFont.Weight.Bold))
 
                 painter.drawText(
                     circle,
@@ -480,7 +480,7 @@ class AppTile(_Animated):
 
         _draw_ring(painter, circle, radius, t)
 
-        painter.setFont(font(21, QFont.Weight.DemiBold))
+        painter.setFont(font(19, QFont.Weight.DemiBold))
 
         painter.setPen(
             mix(QColor(140, 146, 158), theme.TEXT, t)

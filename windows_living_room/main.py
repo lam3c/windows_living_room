@@ -27,12 +27,17 @@ def main() -> int:
 
     windowed = "--windowed" in sys.argv
 
-    screen_height = app.primaryScreen().size().height()
-
+    screen = app.primaryScreen().size()
+    
+    scale = min(
+        screen.width() / 1920,
+        screen.height() / 1080,
+    )
+    
     if windowed:
-        theme.set_scale(min(720, screen_height) / 1080)
-    else:
-        theme.set_scale(screen_height / 1080)
+        scale = min(scale, 720 / 1080)
+    
+    theme.set_scale(scale)
 
     theme.apply_palette(app)
 
