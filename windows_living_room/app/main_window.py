@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 
 from . import config, theme
 from .home import HomeScreen
+from .local_library import LibraryPage, VideoScreen
 from .media.page import MusicPage
 from .media.player import MediaPlayer
 from .movies.page import MoviesPage
@@ -92,6 +93,10 @@ class MainWindow(QMainWindow):
 
         self.music = MusicPage(self.player)
 
+        self.library = LibraryPage(self.music)
+        self.library.video_chosen.connect(self._play_video)
+        self.library.album_chosen.connect(self._play_album)
+
         self.pages = [
             self.home,
             self.movies,
@@ -100,11 +105,17 @@ class MainWindow(QMainWindow):
             self.music,
             Placeholder("Games"),
             Placeholder("Apps"),
-            Placeholder("Library"),
+            self.library,
         ]
 
         for page in self.pages:
             self.stack.addWidget(page)
+
+        # Videos use their own player, so your music is not replaced.
+        self.video = VideoScreen(MediaPlayer(self))
+        self.video.closed.connect(self._close_video)
+        self.stack.addWidget(self.video)
+        self._resume_music = False
 
         # Navigation bar
         self.nav = NavBar(root)
@@ -259,7 +270,7 @@ class MainWindow(QMainWindow):
                 self.toggle_fullscreen()
                 return True
 
-            if key == K.Key_Escape and self.isFullScreen():
+            if key == K.Key_Escape and self.isFullScreen() and not self.video.active:
                 self.showNormal()
                 self.unsetCursor()
                 self.activateWindow()
@@ -269,10 +280,40 @@ class MainWindow(QMainWindow):
         return False
 
     # ---------------------------------------------------------
+    # Local video and music from the Library
+
+    def _play_video(self, path):
+        self._resume_music = self.player.is_playing()
+        self.player.pause()
+        self.page.focus_out()
+        self.nav.hide()
+        self.stack.setCurrentWidget(self.video)
+        self.setFocus()
+        self.video.player.set_volume(self.player.volume())
+        self.video.start(path)
+
+    def _close_video(self):
+        self.stack.setCurrentIndex(self.nav.selected)
+        self.nav.show()
+        self.setFocus()
+        self._focus_page()
+        if self._resume_music:
+            self.player.resume()
+
+    def _play_album(self, songs):
+        self.music.queue.set_tracks(songs, 0)
+        self.music._start(self.music.queue.current)
+        self.show_toast(f"Playing: {songs[0].title}")
+
+    # ---------------------------------------------------------
     # Keyboard navigation
 
     def keyPressEvent(self, event):
         key = event.key()
+
+        if self.video.active:
+            self.video.handle_key(key)
+            return
 
         if self.nav_focused:
 

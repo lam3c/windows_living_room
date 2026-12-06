@@ -62,6 +62,8 @@ class MusicScanner(QThread):
 class MusicPage(QWidget):
     """TV-style local music player."""
 
+    library_changed = Signal(object)    # list of tracks after a scan
+
     def __init__(self, player, parent=None):
         super().__init__(parent)
 
@@ -312,6 +314,7 @@ class MusicPage(QWidget):
     def _on_tracks_ready(self, tracks):
         self.tracks = tracks
         self._filter_tracks()
+        self.library_changed.emit(tracks)
 
     def _on_scan_failed(self, message):
         self.count_label.setText(f"Scan failed: {message}")
@@ -361,6 +364,13 @@ class MusicPage(QWidget):
 
     def _on_list_activated(self, index: int):
         self._play_from_list(index)
+
+    def play_tracks(self, tracks):
+        """Play a set of songs chosen elsewhere (for example the Library)."""
+        if not tracks:
+            return
+        self.queue.set_tracks(tracks, 0)
+        self._start(self.queue.current)
 
     def _play_from_list(self, index: int):
         if not 0 <= index < len(self.filtered_tracks):

@@ -1,0 +1,214 @@
+[
+  {
+    "href": "https://www.youtube.com/tv#/",
+    "title": "YouTube on TV",
+    "leanbackApp": true,
+    "tag": "DIV",
+    "ua": "Mozilla/5.0 (SMART-TV; Linux; Tizen 9.0) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/9.0 Chrome/140.0.7339.225 TV Safari/537.36",
+    "userAgentData": "object",
+    "w": 1280,
+    "h": 720,
+    "dpr": 1,
+    "text": "Sign in with Google Watch your favourite videos Keep your history private Add a children's profile More options Scan QR code or go to yt.be/activate Enter the code Loading\u2026 Terms and privacy",
+    "blocked": false,
+    "name": "A samsung tizen, real chrome version",
+    "redirects": [
+      "https://www.youtube.com/tv",
+      "https://www.youtube.com/tv#/"
+    ]
+  },
+  {
+    "href": "https://www.youtube.com/tv#/",
+    "title": "YouTube on TV",
+    "leanbackApp": true,
+    "tag": "DIV",
+    "ua": "Mozilla/5.0 (SMART-TV; Linux; Tizen 9.0) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/9.0 Chrome/140.0.7339.225 TV Safari/537.36",
+    "userAgentData": "undefined",
+    "w": 1280,
+    "h": 720,
+    "dpr": 1,
+    "text": "Watch the latest videos, just for you Anyone can add an account to get their YouTube favourites Get started Terms and privacy",
+    "blocked": false,
+    "name": "A samsung tizen, real chrome version + hidden client hints",
+    "redirects": [
+      "https://www.youtube.com/tv",
+      "https://www.youtube.com/tv#/"
+    ]
+  },
+  {
+    "href": "https://www.youtube.com/tv#/",
+    "title": "YouTube on TV",
+    "leanbackApp": true,
+    "tag": "DIV",
+    "ua": "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.7339.225 Safari/537.36 WebAppManager",
+    "userAgentData": "object",
+    "w": 1280,
+    "h": 720,
+    "dpr": 1,
+    "text": "",
+    "blocked": false,
+    "name": "B lg webos, real chrome version",
+    "redirects": [
+      "https://www.youtube.com/tv",
+      "https://www.youtube.com/tv#/"
+    ]
+  },
+  {
+    "href": "https://www.youtube.com/tv#/",
+    "title": "YouTube on TV",
+    "leanbackApp": true,
+    "tag": "DIV",
+    "ua": "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.7339.225 Safari/537.36 WebAppManager",
+    "userAgentData": "undefined",
+    "w": 1280,
+    "h": 720,
+    "dpr": 1,
+    "text": "Sign in with Google Watch your favourite videos Keep your history private Add a children's profile More options Scan QR code or go to yt.be/activate Enter the code CVV-VZP-NLG Terms and privacy",
+    "blocked": false,
+    "name": "B lg webos, real chrome version + hidden client hints",
+    "redirects": [
+      "https://www.youtube.com/tv",
+      "https://www.youtube.com/tv#/"
+    ]
+  },
+  {
+    "href": "https://www.youtube.com/tv#/",
+    "title": "YouTube on TV",
+    "leanbackApp": true,
+    "tag": "DIV",
+    "ua": "Mozilla/5.0 (SMART-TV; Linux; Tizen 9.0) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/8.0 Chrome/120.0.6099.5 TV Safari/537.36",
+    "userAgentData": "object",
+    "w": 1280,
+    "h": 720,
+    "dpr": 1,
+    "text": "Sign in with Google Watch your favourite videos Keep your history private Add a children's profile More options Scan QR code or go to yt.be/activate Enter the code HYR-JRZ-XGNG Terms and privacy",
+    "blocked": false,
+    "name": "C samsung tizen 9 (article)",
+    "redirects": [
+      "https://www.youtube.com/tv",
+      "https://www.youtube.com/tv#/"
+    ]
+  },
+  {
+    "href": "https://www.youtube.com/tv#/",
+    "title": "YouTube on TV",
+    "leanbackApp": true,
+    "tag": "DIV",
+    "ua": "Mozilla/5.0 (SMART-TV; Linux; Tizen 9.0) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/8.0 Chrome/120.0.6099.5 TV Safari/537.36",
+    "userAgentData": "undefined",
+    "w": 1280,
+    "h": 720,
+    "dpr": 1,
+    "text": "Sign in with Google Watch your favourite videos Keep your history private Add a children's profile More options Scan QR code or go to yt.be/activate Enter the code Loading\u2026 Terms and privacy",
+    "blocked": false,
+    "name": "C samsung tizen 9 (article) + hidden client hints",
+    "redirects": [
+      "https://www.youtube.com/tv",
+      "https://www.youtube.com/tv#/"
+    ]
+  },
+  {
+    "href": "https://www.youtube.com/tv#/",
+    "title": "YouTube on TV",
+    "leanbackApp": true,
+    "tag": "DIV",
+    "ua": "Mozilla/5.0 (PlayStation 4 8.52) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    "userAgentData": "object",
+    "w": 1280,
+    "h": 720,
+    "dpr": 1,
+    "text": "",
+    "blocked": false,
+    "name": "D playstation 4",
+    "redirects": [
+      "https://www.youtube.com/tv",
+      "https://www.youtube.com/tv#/"
+    ]
+  },
+  {
+    "href": "https://www.youtube.com/tv#/",
+    "title": "YouTube on TV",
+    "leanbackApp": true,
+    "tag": "DIV",
+    "ua": "Mozilla/5.0 (PlayStation 4 8.52) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    "userAgentData": "undefined",
+    "w": 1280,
+    "h": 720,
+    "dpr": 1,
+    "text": "Sign in with Google Watch your favourite videos Keep your history private Add a children's profile More options Scan QR code or go to yt.be/activate Enter the code Loading\u2026 Terms and privacy",
+    "blocked": false,
+    "name": "D playstation 4 + hidden client hints",
+    "redirects": [
+      "https://www.youtube.com/tv",
+      "https://www.youtube.com/tv#/"
+    ]
+  },
+  {
+    "href": "https://www.youtube.com/tv",
+    "title": "YouTube on TV",
+    "leanbackApp": false,
+    "tag": "DIV",
+    "ua": "Mozilla/5.0 (PlayStation; PlayStation 4/13.00) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
+    "userAgentData": "object",
+    "w": 1280,
+    "h": 720,
+    "dpr": 1,
+    "text": "",
+    "blocked": false,
+    "name": "E playstation 4, safari",
+    "redirects": [
+      "https://www.youtube.com/tv"
+    ]
+  },
+  {
+    "href": "https://www.youtube.com/tv",
+    "title": "YouTube on TV",
+    "leanbackApp": false,
+    "tag": "DIV",
+    "ua": "Mozilla/5.0 (PlayStation; PlayStation 4/13.00) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
+    "userAgentData": "undefined",
+    "w": 1280,
+    "h": 720,
+    "dpr": 1,
+    "text": "",
+    "blocked": false,
+    "name": "E playstation 4, safari + hidden client hints",
+    "redirects": [
+      "https://www.youtube.com/tv"
+    ]
+  },
+  {
+    "href": "https://www.youtube.com/tv",
+    "title": "YouTube TV",
+    "leanbackApp": false,
+    "tag": "DIV",
+    "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.7339.225 Safari/537.36",
+    "userAgentData": "object",
+    "w": 1280,
+    "h": 720,
+    "dpr": 1,
+    "text": "You are being directed to youtube.com For a better experience, check your device's app store for the official YouTube app.",
+    "blocked": false,
+    "name": "F plain desktop chrome (control)",
+    "redirects": [
+      "https://www.youtube.com/tv"
+    ]
+  },
+  {
+    "href": "https://www.youtube.com/tv",
+    "title": "YouTube TV",
+    "leanbackApp": false,
+    "tag": "DIV",
+    "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.7339.225 Safari/537.36",
+    "userAgentData": "undefined",
+    "w": 1280,
+    "h": 720,
+    "dpr": 1,
+    "text": "You are being directed to youtube.com For a better experience, check your device's app store for the official YouTube app.",
+    "blocked": false,
+    "name": "F plain desktop chrome (control) + hidden client hints",
+    "redirects": [
+      "https://www.youtube.com/tv"
+    ]
+  }
+]

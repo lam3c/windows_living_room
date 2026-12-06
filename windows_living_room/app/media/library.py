@@ -1,4 +1,4 @@
-"""Read-only local music library scanner: tags, embedded cover art and folder-cover fallback."""
+"""Read-only local music library scanner: """
 
 import base64
 import hashlib

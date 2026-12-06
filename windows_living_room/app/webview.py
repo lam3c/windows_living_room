@@ -1,239 +1,221 @@
+"""Embedded web apps, with a TV setup for YouTube (youtube.com/tv)."""
 
-"""Embedded web apps such as YouTube TV."""
-
-from PySide6.QtCore import QUrl, Qt, Signal
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtCore import QTimer, QUrl, Qt, Signal
+from PySide6.QtGui import QColor, QKeySequence, QShortcut
 from PySide6.QtWebEngineCore import (
-    QWebEnginePage,
-    QWebEngineProfile,
-    QWebEngineSettings,
+    QWebEnginePage, QWebEngineProfile, QWebEngineScript, QWebEngineSettings,
 )
 from PySide6.QtWebEngineWidgets import QWebEngineView
-from PySide6.QtWidgets import (
-    QVBoxLayout,
-    QPushButton,
-    QWidget,
-)
+from PySide6.QtWidgets import QPushButton, QVBoxLayout, QWidget
 
 from . import config
+from .intro import Curtain
+from .theme import S
+
+# YouTube TV picks its interface and quality limit partly from this identity.
+YOUTUBE_USER_AGENT = (
+    "Mozilla/5.0 (PlayStation 4 8.52) AppleWebKit/605.1.15 (KHTML, like Gecko)"
+)
+
+TV_URL = "https://www.youtube.com/tv"
+YOUTUBE_HOSTS = ("youtube.com", "www.youtube.com", "m.youtube.com")
+DESKTOP_PATHS = ("/watch", "/results", "/feed", "/shorts", "/channel", "/@")
+
+# Chromium's own "I am a desktop browser" object, hidden from the page.
+HIDE_CLIENT_HINTS = """
+Object.defineProperty(Navigator.prototype, 'userAgentData',
+                      { get: () => undefined, configurable: true });
+"""
+
+
+def is_desktop_page(host: str, path: str) -> bool:
+    return host in YOUTUBE_HOSTS and (path in ("", "/") or path.startswith(DESKTOP_PATHS))
 
 
 class WebApp(QWidget):
     closed = Signal()
 
-    def __init__(
-        self,
-        name: str,
-        url: str,
-        user_agent: str = "",
-        parent=None,
-    ):
+    def __init__(self, name: str, url: str, user_agent: str = "", parent=None):
         super().__init__(parent)
 
         self._shutdown = False
-        self._browser_fullscreen = False
+        self._redirects = 0
+        self._was_fullscreen = True
+        self._loaded = False
+        self.youtube = "youtube.com/tv" in url
 
-        self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
 
-        # Persistent browser profile
-        store = config.DIR / "web" / name
+        # YouTube gets a fresh profile so old desktop data cannot affect it.
+        folder = f"{name}-tv" if self.youtube else name
+        store = config.DIR / "web" / folder
         store.mkdir(parents=True, exist_ok=True)
 
-        self.profile = QWebEngineProfile(name)
-        self.profile.setPersistentStoragePath(
-            str(store / "storage")
-        )
-        self.profile.setCachePath(
-            str(store / "cache")
-        )
+        self.profile = QWebEngineProfile(folder)
+        self.profile.setPersistentStoragePath(str(store / "storage"))
+        self.profile.setCachePath(str(store / "cache"))
         self.profile.setPersistentCookiesPolicy(
-            QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies
-        )
+            QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies)
 
+        if self.youtube:
+            user_agent = config.load().get("youtube_user_agent") or YOUTUBE_USER_AGENT
+            self._hide_desktop_identity()
         if user_agent:
             self.profile.setHttpUserAgent(user_agent)
 
-        # Browser page
-        self.page = QWebEnginePage(
-            self.profile,
-            self,
-        )
-
+        self.page = QWebEnginePage(self.profile, self)
+        self.page.setBackgroundColor(QColor(15, 15, 15))
         settings = self.page.settings()
-
         settings.setAttribute(
-            QWebEngineSettings.WebAttribute.PlaybackRequiresUserGesture,
-            False,
-        )
+            QWebEngineSettings.WebAttribute.PlaybackRequiresUserGesture, False)
         settings.setAttribute(
-            QWebEngineSettings.WebAttribute.FullScreenSupportEnabled,
-            True,
-        )
+            QWebEngineSettings.WebAttribute.FullScreenSupportEnabled, True)
+        self.page.fullScreenRequested.connect(self._handle_fullscreen_request)
 
-        self.page.fullScreenRequested.connect(
-            self._handle_fullscreen_request
-        )
-
-        # Browser view
         self.view = QWebEngineView(self)
         self.view.setPage(self.page)
-        self.view.setMouseTracking(True)
-        self.view.setStyleSheet(
-            "background: #0b0c0f;"
-        )
-
         layout.addWidget(self.view)
 
-        # Floating glass Back button
-        self.back_button = QPushButton("‹", self)
-        self.back_button.setFixedSize(34, 34)
-        self.back_button.setCursor(
-            Qt.CursorShape.PointingHandCursor
-        )
-        self.back_button.setFocusPolicy(
-            Qt.FocusPolicy.StrongFocus
-        )
-        self.back_button.setAccessibleName(
-            "Back to Living Room"
-        )
-        self.back_button.setToolTip(
-            "Back to Living Room"
+        # Opening animation (the back button is created after it, so it stays on top).
+        # snapshot=False: a web page cannot be photographed reliably, so the
+        # screen opens over the live page instead.
+        self.loading = Curtain(
+            self,
+            "YOUTUBE" if self.youtube else name.upper(),
+            accent=QColor(255, 0, 51) if self.youtube else None,
+            min_ms=1600,
+            snapshot=False,
         )
 
-        self.back_button.setStyleSheet("""
-            QPushButton {
-                background-color: rgba(12, 15, 20, 105);
-                color: rgba(255, 255, 255, 220);
-                border: 1px solid rgba(255, 255, 255, 45);
-                border-radius: 17px;
-                font-family: "Segoe UI";
-                font-size: 25px;
-                font-weight: 300;
-                padding: 0px 0px 3px 0px;
-            }
-
-            QPushButton:hover {
-                background-color: rgba(35, 40, 49, 165);
-                border: 1px solid rgba(255, 255, 255, 105);
-                color: white;
-            }
-
-            QPushButton:focus {
-                background-color: rgba(35, 40, 49, 185);
-                border: 1px solid rgba(255, 255, 255, 190);
-                color: white;
-            }
-
-            QPushButton:pressed {
-                background-color: rgba(5, 7, 10, 210);
-                border: 1px solid rgba(255, 255, 255, 130);
-            }
+        self.back_button = QPushButton("‹  Back", self)
+        self.back_button.setFixedSize(S(150), S(60))
+        self.back_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.back_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.back_button.setStyleSheet(f"""
+            QPushButton {{
+                background: rgba(15, 17, 22, 175); color: white;
+                border: 1px solid rgba(255, 255, 255, 50);
+                border-radius: {S(30)}px;
+                font-family: "Segoe UI"; font-size: {S(22)}px; font-weight: 600;
+            }}
+            QPushButton:hover {{ background: white; color: #0f1014; }}
         """)
+        self.back_button.clicked.connect(self.closed.emit)
 
-        self.back_button.clicked.connect(
-            self.closed.emit
-        )
+        self.page.urlChanged.connect(self._keep_tv_interface)
+        self.view.loadStarted.connect(self._apply_zoom)
+        self.view.loadFinished.connect(self._on_load_finished)
 
-        # Loading diagnostics
-        self.view.loadFinished.connect(
-            self._on_load_finished
-        )
-
-        # Keyboard shortcuts
         self.shortcuts = []
-
         for sequence in ("Home", "F1", "Ctrl+W"):
-            shortcut = QShortcut(
-                QKeySequence(sequence),
-                self,
-            )
-            shortcut.setContext(
-                Qt.ShortcutContext.WidgetWithChildrenShortcut
-            )
-            shortcut.activated.connect(
-                self.closed.emit
-            )
+            shortcut = QShortcut(QKeySequence(sequence), self)
+            shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            shortcut.activated.connect(self.closed.emit)
             self.shortcuts.append(shortcut)
 
-        # Browser cleanup order: view -> page -> profile
-        self.view.destroyed.connect(
-            self.page.deleteLater
-        )
-        self.page.destroyed.connect(
-            self.profile.deleteLater
-        )
+        self.view.destroyed.connect(self.page.deleteLater)
+        self.page.destroyed.connect(self.profile.deleteLater)
 
-        print(f"Opening web app: {url}")
+        # Never leave the splash up for good if a load stalls.
+        QTimer.singleShot(20_000, self._timeout)
+
         self.view.load(QUrl(url))
 
+    # ---------------------------------------------------------- identity
+
+    def _hide_desktop_identity(self):
+        hints = getattr(self.profile, "clientHints", None)    # Qt 6.8+
+        if hints is not None:
+            hints().setAllClientHintsEnabled(False)
+
+        script = QWebEngineScript()
+        script.setName("hide-client-hints")
+        script.setSourceCode(HIDE_CLIENT_HINTS)
+        script.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
+        script.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
+        script.setRunsOnSubFrames(True)
+        self.profile.scripts().insert(script)
+
+    def _keep_tv_interface(self, url):
+        if (self.youtube and self._redirects < 3
+                and is_desktop_page(url.host(), url.path())):
+            self._redirects += 1
+            print(f"Desktop page opened ({url.toString()}), returning to TV")
+            QTimer.singleShot(0, lambda: self.view.load(QUrl(TV_URL)))
+
+    # ---------------------------------------------------------- sharpness
+
+    def _apply_zoom(self):
+        """Give the page one CSS pixel per screen pixel, despite Windows scaling.
+
+        YouTube chooses thumbnail size and video quality from the page size.
+        """
+        if self.youtube:
+            ratio = self.devicePixelRatioF()
+            self.view.setZoomFactor(max(0.25, 1.0 / ratio))
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        window = self.window()
+        if self.youtube and not window.isFullScreen():
+            # A 1280x720 window limits YouTube to 720p.
+            self._was_fullscreen = False
+            window.showFullScreen()
+
+    # ---------------------------------------------------------- events
+
+    def _on_load_finished(self, success: bool):
+        self._apply_zoom()
+
+        if not success:
+            self.loading.fail("COULD NOT LOAD. CHECK YOUR INTERNET, THEN PRESS BACK")
+            return
+
+        self._loaded = True
+        self.loading.recover()
+        # A moment for the TV interface to draw before the screen opens.
+        QTimer.singleShot(1200, self._open_curtain)
+        self.page.runJavaScript(
+            "JSON.stringify({w: innerWidth, h: innerHeight, dpr: devicePixelRatio,"
+            " ua: navigator.userAgent,"
+            " vp9: MediaSource.isTypeSupported('video/webm; codecs=\"vp9\"'),"
+            " av1: MediaSource.isTypeSupported('video/mp4; codecs=\"av01.0.08M.08\"')})",
+            lambda info: print("YOUTUBE CHECK:", info))
+
+    def _open_curtain(self):
+        if not self._shutdown:
+            self.loading.finish()
+
+    def _timeout(self):
+        if not self._shutdown and not self._loaded:
+            self.loading.fail("TAKING TOO LONG. PRESS BACK")
+
     def _handle_fullscreen_request(self, request):
-        """Allow websites such as YouTube to enter video fullscreen."""
         request.accept()
-        self._browser_fullscreen = request.toggleOn()
-
-        # Hide overlay during video fullscreen.
-        self.back_button.setVisible(
-            not self._browser_fullscreen
-        )
-
-        if not self._browser_fullscreen:
-            self.back_button.raise_()
+        self.back_button.setVisible(not request.toggleOn())
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-
-        # Floating overlay; does not consume browser layout space.
-        self.back_button.move(18, 18)
+        self.back_button.move(S(28), S(28))
         self.back_button.raise_()
-
-    def _on_load_finished(self, success: bool):
-        print(
-            f"Web page loaded: {success} | "
-            f"{self.view.url().toString()}"
-        )
-
-        script = """
-            (() => {
-                const images = Array.from(document.images || []).slice(0, 20);
-                return images.map((image) => ({
-                    src: image.currentSrc || image.src,
-                    width: image.naturalWidth,
-                    height: image.naturalHeight,
-                    complete: image.complete
-                }));
-            })()
-        """
-
-        self.page.runJavaScript(
-            script,
-            lambda result: print(
-                "YOUTUBE IMAGE DIAGNOSTICS:", result
-            )
-        )
-
-    def _on_javascript_result(self, result) -> None:
-        print(f"Web page diagnostics: {result}")
+        self._apply_zoom()
 
     def focus_in(self) -> None:
-        """Give keyboard input to the browser."""
         if not self._shutdown:
             self.view.setFocus()
 
     def focus_out(self) -> None:
-        """Release browser focus."""
         self.clearFocus()
 
     def shutdown(self) -> None:
-        """Stop the browser and release resources."""
         if self._shutdown:
             return
-
         self._shutdown = True
+
+        if not self._was_fullscreen:
+            self.window().showNormal()
 
         self.view.stop()
         self.view.deleteLater()

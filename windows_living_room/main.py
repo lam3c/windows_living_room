@@ -1,8 +1,7 @@
-
 """Windows Living Room — application entry point.
 
-    python main.py                 Windowed development mode (1280x720)
-    python main.py --fullscreen    Fullscreen TV mode
+    python main.py                 Fullscreen TV mode
+    python main.py --windowed      Windowed development mode (1280x720)
 """
 
 import sys
@@ -26,19 +25,20 @@ def main() -> int:
 
     app = QApplication(sys.argv)
 
-    fullscreen = "--fullscreen" in sys.argv
+    windowed = "--windowed" in sys.argv
 
     screen_height = app.primaryScreen().size().height()
 
-    if fullscreen:
-        theme.set_scale(screen_height / 1080)
-    else:
+    if windowed:
         theme.set_scale(min(720, screen_height) / 1080)
+    else:
+        theme.set_scale(screen_height / 1080)
 
     theme.apply_palette(app)
 
     from app.main_window import MainWindow
     from app.gamepad import GamepadBridge
+    from app.intro import Curtain
 
     win = MainWindow()
 
@@ -49,12 +49,15 @@ def main() -> int:
     # Clean up controller resources when the application exits.
     app.aboutToQuit.connect(gamepad.shutdown)
 
-    if fullscreen:
-        win.setCursor(Qt.CursorShape.BlankCursor)
-        win.showFullScreen()
-    else:
+    # Opening animation: created before the window is shown so the app never flashes.
+    intro = Curtain(win, "LIVING ROOM", min_ms=2400)
+    intro.finish()
+
+    if windowed:
         win.resize(1280, 720)
         win.show()
+    else:
+        win.showFullScreen()
 
     return app.exec()
 

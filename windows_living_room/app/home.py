@@ -80,6 +80,8 @@ class HomeScreen(QWidget):
         self.col.setSpacing(S(14))
 
         self.hero = Hero(HERO_DEFAULT)
+        # Tighter margins so the text fits in a shorter banner.
+        self.hero.layout().setContentsMargins(S(80), S(96), S(80), S(12))
         self.col.addWidget(self.hero)
 
         self.status = QLabel()
@@ -126,6 +128,32 @@ class HomeScreen(QWidget):
         self.scroll.verticalScrollBar().valueChanged.connect(
             self.scrolled
         )
+
+    # ---------------------------------------------------------
+    # Layout
+    # ---------------------------------------------------------
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit_hero()
+
+    def _fit_hero(self) -> None:
+        """Size the banner so apps and the first movie row fit on screen."""
+        apps_height = sum(
+            row.sizeHint().height() for row in self._permanent_rows
+        )
+
+        movie_height = S(380)  # estimate until movies have loaded
+
+        for name, _title in CATEGORIES:
+            if name in self._category_rows:
+                movie_height = self._category_rows[name].sizeHint().height()
+                break
+
+        spacing = self.col.spacing() * (len(self._permanent_rows) + 1)
+        height = self.height() - apps_height - movie_height - spacing
+
+        self.hero.setFixedHeight(max(S(420), height))
 
     # ---------------------------------------------------------
     # Loading
@@ -236,17 +264,22 @@ class HomeScreen(QWidget):
     def _show_status(self, message: str) -> None:
         self.status.setText(message)
         self.status.show()
-        
+
     def _scroll_to(self, group):
-        if not self.rows:
-            return
+        bar = self.scroll.verticalScrollBar()
 
-        target = max(0, group.y() - S(120))
+        # Banner, apps and the first movie row share the first screen.
+        if self.r <= len(self._permanent_rows) + 1:
+            target = 0
+        else:
+            target = max(0, min(group.y() - S(120), bar.maximum()))
 
-        if self.scroll.verticalScrollBar().value() == target:
-            return
+        self._vanim.stop()
 
-        self.scroll.ensureWidgetVisible(group, 0, S(120))
+        if target != bar.value():
+            self._vanim.setStartValue(bar.value())
+            self._vanim.setEndValue(target)
+            self._vanim.start()
 
     # ---------------------------------------------------------
     # Dynamic movie rows
@@ -308,6 +341,8 @@ class HomeScreen(QWidget):
 
         self.status.hide()
 
+        self._fit_hero()
+
         self._apply()
 
     def _connect_row(self, row: Row) -> None:
@@ -342,6 +377,7 @@ class HomeScreen(QWidget):
             if name in self._category_rows
         ]
 
+        # Hero, then your apps, then the movie recommendation rows.
         self.rows = list(self._permanent_rows) + category_rows
         self.groups = [self.hero] + self.rows
 
@@ -496,30 +532,3 @@ class HomeScreen(QWidget):
         group.set_focus(self.c)
 
         self._scroll_to(group)
-        
-    
-def _scroll_to(self, group: QWidget) -> None:
-
-    bar = self.scroll.verticalScrollBar()
-
-    # Keep the selected row visible below the navigation bar.
-    top_margin = S(120)
-
-    target = max(
-        0,
-        group.y() - top_margin,
-    )
-
-    target = min(
-        target,
-        bar.maximum(),
-    )
-
-    if target != bar.value():
-
-        self._vanim.stop()
-
-        self._vanim.setStartValue(bar.value())
-        self._vanim.setEndValue(target)
-
-        self._vanim.start()
