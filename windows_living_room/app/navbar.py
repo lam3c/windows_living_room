@@ -1,4 +1,3 @@
-
 """Top navigation bar with mouse and keyboard interaction."""
 
 import math
@@ -42,7 +41,10 @@ TABS = [
 SEARCH = 0
 SETTINGS = len(TABS) + 1
 PROFILE = len(TABS) + 2
-COUNT = len(TABS) + 3
+POWER = len(TABS) + 3
+COUNT = len(TABS) + 4
+
+POWER_RED = QColor(232, 65, 56)
 
 
 class NavBar(QWidget):
@@ -194,8 +196,16 @@ class NavBar(QWidget):
 
             x += width + S(4)
 
-        rects[PROFILE] = QRectF(
+        # Right side, from the edge inwards: power, profile, settings.
+        rects[POWER] = QRectF(
             self.width() - S(80) - diameter,
+            y,
+            diameter,
+            diameter,
+        )
+
+        rects[PROFILE] = QRectF(
+            rects[POWER].left() - S(14) - diameter,
             y,
             diameter,
             diameter,
@@ -284,15 +294,23 @@ class NavBar(QWidget):
                     theme.TEXT
                     if (
                         is_selected
-                        or index in (SEARCH, SETTINGS)
+                        or index in (SEARCH, SETTINGS, POWER)
                     )
                     else QColor(170, 176, 188)
                 )
             )
 
+            if is_focus and index == POWER:
+                # The power button lights up red instead of white.
+                fg = QColor(255, 255, 255)
+
             if is_focus:
 
-                color = QColor(255, 255, 255, int(240 * self._t))
+                if index == POWER:
+                    color = QColor(POWER_RED)
+                    color.setAlpha(int(240 * self._t))
+                else:
+                    color = QColor(255, 255, 255, int(240 * self._t))
 
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(color)
@@ -328,6 +346,9 @@ class NavBar(QWidget):
                     rect,
                     is_focus,
                 )
+
+            elif index == POWER:
+                self._icon_power(painter, rect, fg)
 
             else:
 
@@ -448,6 +469,38 @@ class NavBar(QWidget):
                     center.y() + math.sin(angle) * radius * 1.3,
                 ),
             )
+
+    def _icon_power(self, painter, rect, fg):
+        """The standard power symbol: a ring open at the top, with a bar."""
+
+        center = rect.center()
+        radius = rect.width() * 0.25
+
+        pen = QPen(
+            fg,
+            max(2, S(3)),
+            Qt.PenStyle.SolidLine,
+            Qt.PenCapStyle.RoundCap,
+        )
+
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+
+        ring = QRectF(
+            center.x() - radius,
+            center.y() - radius,
+            radius * 2,
+            radius * 2,
+        )
+
+        # Angles are in 1/16 degree, counter-clockwise from 3 o'clock.
+        # Start 120 degrees, sweep 300: everything except a gap at the top.
+        painter.drawArc(ring, 120 * 16, 300 * 16)
+
+        painter.drawLine(
+            QPointF(center.x(), center.y() - radius * 1.15),
+            QPointF(center.x(), center.y() - radius * 0.1),
+        )
 
     def _avatar(self, painter, rect, focus):
 

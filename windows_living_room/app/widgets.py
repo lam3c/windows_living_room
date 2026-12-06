@@ -1,4 +1,3 @@
-
 """Reusable TV-style widgets: Card, AppTile, Row, PillButton, Hero."""
 
 import hashlib
@@ -13,6 +12,7 @@ from PySide6.QtCore import (
     Signal,
 )
 from PySide6.QtGui import (
+    QBrush,
     QColor,
     QFont,
     QFontMetrics,
@@ -21,6 +21,7 @@ from PySide6.QtGui import (
     QPainterPath,
     QPen,
     QPolygonF,
+    QTransform,
 )
 from PySide6.QtWidgets import (
     QFrame,
@@ -296,15 +297,16 @@ class Card(_Animated):
 
 
 class AppTile(_Animated):
-    """Application launcher tile."""
+    """Application launcher: a round icon with its name underneath."""
 
     def __init__(self, item: Item, parent=None):
         super().__init__(parent)
 
         self.item = item
 
-        self.aw = S(210)
-        self.ah = S(118)
+        # aw is the slot width (room for the name); ah is the circle's diameter.
+        self.aw = S(190)
+        self.ah = S(150)
 
         self.M = S(18)
         self.cap_h = S(40)
@@ -314,18 +316,48 @@ class AppTile(_Animated):
             self.ah + self.cap_h + 2 * self.M,
         )
 
+        self._icon = None
+        self._opaque = False
+
         store = icons()
 
         store.ready.connect(self._on_icon)
 
-        self._icon = store.get(
-            item.title,
-            item.domain,
+        self._set_icon(
+            store.get(
+                item.title,
+                item.domain,
+            )
         )
+
+    def _set_icon(self, pixmap) -> None:
+        """Remember the icon, and whether it fills its whole square.
+
+        Icons with a solid background (most website icons) are drawn to fill
+        the circle. Transparent ones (program icons) sit on a dark circle.
+        """
+        self._icon = pixmap
+        self._opaque = False
+
+        if pixmap is None or pixmap.isNull():
+            return
+
+        image = pixmap.toImage()
+
+        w = image.width()
+        h = image.height()
+
+        if w > 4 and h > 4:
+            corners = ((1, 1), (w - 2, 1), (1, h - 2), (w - 2, h - 2))
+
+            self._opaque = all(
+                image.pixelColor(x, y).alpha() > 240
+                for x, y in corners
+            )
 
     def _on_icon(self, name: str) -> None:
         if name == self.item.title:
-            self._icon = icons().get(name)
+            self._set_icon(icons().get(name))
             self.update()
 
     def paintEvent(self, event):
@@ -341,89 +373,112 @@ class AppTile(_Animated):
 
         grow = S(8) * t
 
-        rect = QRectF(
+        diameter = self.ah
+
+        circle = QRectF(
+            M + self.aw / 2 - diameter / 2 - grow,
             M - grow,
-            M - grow,
-            self.aw + 2 * grow,
-            self.ah + 2 * grow,
+            diameter + 2 * grow,
+            diameter + 2 * grow,
         )
 
-        radius = S(20)
+        radius = circle.width() / 2
 
-        _draw_focus(painter, rect, radius, t)
-
-        gradient = QLinearGradient(
-            rect.topLeft(),
-            rect.bottomRight(),
-        )
-
-        gradient.setColorAt(
-            0.0,
-            mix(QColor("#262a33"), QColor("#323744"), t),
-        )
-
-        gradient.setColorAt(
-            1.0,
-            mix(QColor("#171a21"), QColor("#232733"), t),
-        )
+        _draw_focus(painter, circle, radius, t)
 
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(gradient)
 
-        painter.drawRoundedRect(rect, radius, radius)
+        if self._icon is not None and self._opaque:
+            # The icon itself becomes the circle (smooth, antialiased edge).
+            side = int(round(circle.width()))
 
-        box = rect.height() * 0.56
-
-        icon_rect = QRectF(
-            rect.center().x() - box / 2,
-            rect.center().y() - box / 2,
-            box,
-            box,
-        )
-
-        if self._icon is not None:
-            iw = self._icon.width()
-            ih = self._icon.height()
-
-            scale = box / max(iw, ih)
-
-            dw = iw * scale
-            dh = ih * scale
-
-            painter.drawPixmap(
-                QRectF(
-                    icon_rect.center().x() - dw / 2,
-                    icon_rect.center().y() - dh / 2,
-                    dw,
-                    dh,
-                ),
-                self._icon,
-                QRectF(self._icon.rect()),
+            scaled = self._icon.scaled(
+                side,
+                side,
+                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                Qt.TransformationMode.SmoothTransformation,
             )
+
+            brush = QBrush(scaled)
+            brush.setTransform(
+                QTransform.fromTranslate(circle.x(), circle.y())
+            )
+
+            painter.setBrush(brush)
+            painter.drawEllipse(circle)
 
         else:
-            hue = (
-                hashlib.md5(
-                    self.item.title.encode()
-                ).digest()[0] / 255 * 359
+            gradient = QLinearGradient(
+                circle.topLeft(),
+                circle.bottomRight(),
             )
 
-            painter.setBrush(
-                QColor.fromHsv(int(hue), 150, 190)
+            gradient.setColorAt(
+                0.0,
+                mix(QColor("#262a33"), QColor("#323744"), t),
             )
 
-            painter.drawEllipse(icon_rect)
-
-            painter.setPen(QColor(255, 255, 255))
-            painter.setFont(font(34, QFont.Weight.Bold))
-
-            painter.drawText(
-                icon_rect,
-                int(Qt.AlignmentFlag.AlignCenter),
-                self.item.title[:1].upper(),
+            gradient.setColorAt(
+                1.0,
+                mix(QColor("#171a21"), QColor("#232733"), t),
             )
 
-        _draw_ring(painter, rect, radius, t)
+            painter.setBrush(gradient)
+            painter.drawEllipse(circle)
+
+            box = circle.height() * 0.56
+
+            icon_rect = QRectF(
+                circle.center().x() - box / 2,
+                circle.center().y() - box / 2,
+                box,
+                box,
+            )
+
+            if self._icon is not None:
+                iw = self._icon.width()
+                ih = self._icon.height()
+
+                scale = box / max(iw, ih)
+
+                dw = iw * scale
+                dh = ih * scale
+
+                painter.drawPixmap(
+                    QRectF(
+                        icon_rect.center().x() - dw / 2,
+                        icon_rect.center().y() - dh / 2,
+                        dw,
+                        dh,
+                    ),
+                    self._icon,
+                    QRectF(self._icon.rect()),
+                )
+
+            else:
+                # No icon yet: a coloured circle with the first letter.
+                hue = (
+                    hashlib.md5(
+                        self.item.title.encode()
+                    ).digest()[0] / 255 * 359
+                )
+
+                painter.setBrush(
+                    QColor.fromHsv(int(hue), 150, 190)
+                )
+
+                painter.drawEllipse(circle)
+
+                painter.setPen(QColor(255, 255, 255))
+                painter.setFont(font(44, QFont.Weight.Bold))
+
+                painter.drawText(
+                    circle,
+                    int(Qt.AlignmentFlag.AlignCenter),
+                    self.item.title[:1].upper(),
+                )
+
+        _draw_ring(painter, circle, radius, t)
 
         painter.setFont(font(21, QFont.Weight.DemiBold))
 
@@ -434,7 +489,7 @@ class AppTile(_Animated):
         painter.drawText(
             QRectF(
                 M,
-                M + self.ah + S(14),
+                M + self.ah + S(16),
                 self.aw,
                 S(28),
             ),

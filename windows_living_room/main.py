@@ -6,7 +6,7 @@
 
 import sys
 
-from PySide6.QtCore import QCoreApplication, Qt
+from PySide6.QtCore import QCoreApplication, QTimer, Qt
 from PySide6.QtWidgets import QApplication
 
 # Import before QApplication is created.
@@ -38,7 +38,7 @@ def main() -> int:
 
     from app.main_window import MainWindow
     from app.gamepad import GamepadBridge
-    from app.intro import Curtain
+    from app.intro import LogoOpening
 
     win = MainWindow()
 
@@ -49,9 +49,35 @@ def main() -> int:
     # Clean up controller resources when the application exits.
     app.aboutToQuit.connect(gamepad.shutdown)
 
-    # Opening animation: created before the window is shown so the app never flashes.
-    intro = Curtain(win, "LIVING ROOM", min_ms=2400)
-    intro.finish()
+    # Opening: the logo animation (line, logo and name) plays and then waits on
+    # the logo until the app is ready; then the screen swipes open onto the app.
+    # The animation widget removes itself when it is done. It is created before
+    # the window is shown so the app never flashes.
+    logo = LogoOpening(win)
+    win.input_locked = True
+
+    ready_check = QTimer(win)
+    ready_check.setInterval(150)
+
+    def finish_logo():
+        try:
+            logo.finish()
+        except RuntimeError:
+            pass    # the animation already removed itself
+
+    def check_ready():
+        if win.is_ready():
+            ready_check.stop()
+            # A moment for the first banner picture to arrive.
+            QTimer.singleShot(600, finish_logo)
+
+    def opened():
+        ready_check.stop()
+        win.input_locked = False
+
+    ready_check.timeout.connect(check_ready)
+    logo.done.connect(opened)
+    ready_check.start()
 
     if windowed:
         win.resize(1280, 720)

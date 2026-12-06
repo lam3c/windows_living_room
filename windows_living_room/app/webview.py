@@ -1,4 +1,8 @@
-"""Embedded web apps, with a TV setup for YouTube (youtube.com/tv)."""
+"""Embedded web apps, with a TV setup for YouTube (youtube.com/tv).
+
+There is no on-screen back button. Going home is handled by MainWindow:
+Esc on the keyboard, or Select/Start on the controller.
+"""
 
 from PySide6.QtCore import QTimer, QUrl, Qt, Signal
 from PySide6.QtGui import QColor, QKeySequence, QShortcut
@@ -6,15 +10,21 @@ from PySide6.QtWebEngineCore import (
     QWebEnginePage, QWebEngineProfile, QWebEngineScript, QWebEngineSettings,
 )
 from PySide6.QtWebEngineWidgets import QWebEngineView
-from PySide6.QtWidgets import QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from . import config
+from .appicons import icons
 from .intro import Curtain
-from .theme import S
 
 # YouTube TV picks its interface and quality limit partly from this identity.
 YOUTUBE_USER_AGENT = (
     "Mozilla/5.0 (PlayStation 4 8.52) AppleWebKit/605.1.15 (KHTML, like Gecko)"
+)
+
+# Every other site (Netflix, Spotify, ...) gets a normal desktop browser identity.
+DESKTOP_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
 )
 
 TV_URL = "https://www.youtube.com/tv"
@@ -35,8 +45,13 @@ def is_desktop_page(host: str, path: str) -> bool:
 class WebApp(QWidget):
     closed = Signal()
 
-    def __init__(self, name: str, url: str, user_agent: str = "", parent=None):
+    def __init__(self, name: str, url: str, user_agent: str = "", parent=None,
+                 title: str = "", domain: str = ""):
         super().__init__(parent)
+
+        # The tile's name and website, used to find its icon for the loading screen.
+        self._title = title or name
+        self._domain = domain
 
         self._shutdown = False
         self._redirects = 0
@@ -62,8 +77,9 @@ class WebApp(QWidget):
         if self.youtube:
             user_agent = config.load().get("youtube_user_agent") or YOUTUBE_USER_AGENT
             self._hide_desktop_identity()
-        if user_agent:
-            self.profile.setHttpUserAgent(user_agent)
+        else:
+            user_agent = user_agent or DESKTOP_USER_AGENT
+        self.profile.setHttpUserAgent(user_agent)
 
         self.page = QWebEnginePage(self.profile, self)
         self.page.setBackgroundColor(QColor(15, 15, 15))
@@ -78,38 +94,29 @@ class WebApp(QWidget):
         self.view.setPage(self.page)
         layout.addWidget(self.view)
 
-        # Opening animation (the back button is created after it, so it stays on top).
+        # Opening animation.
         # snapshot=False: a web page cannot be photographed reliably, so the
         # screen opens over the live page instead.
+        # The loading screen shows the app's round icon (the name is the fallback).
+        store = icons()
+        store.ready.connect(self._on_icon)
+
         self.loading = Curtain(
             self,
             "YOUTUBE" if self.youtube else name.upper(),
             accent=QColor(255, 0, 51) if self.youtube else None,
             min_ms=1600,
             snapshot=False,
+            icon=store.get(self._title, self._domain),
         )
-
-        self.back_button = QPushButton("‹  Back", self)
-        self.back_button.setFixedSize(S(150), S(60))
-        self.back_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.back_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.back_button.setStyleSheet(f"""
-            QPushButton {{
-                background: rgba(15, 17, 22, 175); color: white;
-                border: 1px solid rgba(255, 255, 255, 50);
-                border-radius: {S(30)}px;
-                font-family: "Segoe UI"; font-size: {S(22)}px; font-weight: 600;
-            }}
-            QPushButton:hover {{ background: white; color: #0f1014; }}
-        """)
-        self.back_button.clicked.connect(self.closed.emit)
 
         self.page.urlChanged.connect(self._keep_tv_interface)
         self.view.loadStarted.connect(self._apply_zoom)
         self.view.loadFinished.connect(self._on_load_finished)
 
+        # Extra keyboard ways home. Esc and the controller are handled by MainWindow.
         self.shortcuts = []
-        for sequence in ("Home", "F1", "Ctrl+W"):
+        for sequence in ("F1", "Ctrl+W"):
             shortcut = QShortcut(QKeySequence(sequence), self)
             shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
             shortcut.activated.connect(self.closed.emit)
@@ -170,19 +177,30 @@ class WebApp(QWidget):
         self._apply_zoom()
 
         if not success:
-            self.loading.fail("COULD NOT LOAD. CHECK YOUR INTERNET, THEN PRESS BACK")
+            self.loading.fail("COULD NOT LOAD. CHECK YOUR INTERNET, THEN PRESS START OR ESC")
             return
 
         self._loaded = True
         self.loading.recover()
-        # A moment for the TV interface to draw before the screen opens.
+        # A moment for the page to draw before the screen opens.
         QTimer.singleShot(1200, self._open_curtain)
-        self.page.runJavaScript(
-            "JSON.stringify({w: innerWidth, h: innerHeight, dpr: devicePixelRatio,"
-            " ua: navigator.userAgent,"
-            " vp9: MediaSource.isTypeSupported('video/webm; codecs=\"vp9\"'),"
-            " av1: MediaSource.isTypeSupported('video/mp4; codecs=\"av01.0.08M.08\"')})",
-            lambda info: print("YOUTUBE CHECK:", info))
+
+        if self.youtube:
+            self.page.runJavaScript(
+                "JSON.stringify({w: innerWidth, h: innerHeight, dpr: devicePixelRatio,"
+                " ua: navigator.userAgent,"
+                " vp9: MediaSource.isTypeSupported('video/webm; codecs=\"vp9\"'),"
+                " av1: MediaSource.isTypeSupported('video/mp4; codecs=\"av01.0.08M.08\"')})",
+                lambda info: print("YOUTUBE CHECK:", info))
+
+    def _on_icon(self, name: str):
+        """The icon finished downloading after the loading screen appeared."""
+        if name != self._title or self._shutdown:
+            return
+        try:
+            self.loading.set_icon(icons().get(name))
+        except RuntimeError:
+            pass   # the loading screen has already closed
 
     def _open_curtain(self):
         if not self._shutdown:
@@ -190,16 +208,14 @@ class WebApp(QWidget):
 
     def _timeout(self):
         if not self._shutdown and not self._loaded:
-            self.loading.fail("TAKING TOO LONG. PRESS BACK")
+            self.loading.fail("TAKING TOO LONG. PRESS START OR ESC")
 
     def _handle_fullscreen_request(self, request):
+        # Let the page (for example a video) go fullscreen inside the app.
         request.accept()
-        self.back_button.setVisible(not request.toggleOn())
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.back_button.move(S(28), S(28))
-        self.back_button.raise_()
         self._apply_zoom()
 
     def focus_in(self) -> None:
@@ -213,6 +229,12 @@ class WebApp(QWidget):
         if self._shutdown:
             return
         self._shutdown = True
+
+        # Leave any page-level fullscreen (such as a playing video) cleanly.
+        try:
+            self.page.triggerAction(QWebEnginePage.WebAction.ExitFullScreen)
+        except Exception:
+            pass
 
         if not self._was_fullscreen:
             self.window().showNormal()

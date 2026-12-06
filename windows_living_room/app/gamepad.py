@@ -1,8 +1,11 @@
-
 """Gamepad to application keyboard bridge.
 
 Supports Xbox, PlayStation and generic controllers through pygame-ce.
 Controller input is routed to MainWindow so the active page handles it.
+
+    A / Cross      Select
+    B / Circle     Back (Escape key; inside YouTube this is YouTube's own Back)
+    Select, Start  Go home (closes the web app and returns to the launcher)
 """
 
 import os
@@ -22,9 +25,12 @@ K = Qt.Key
 BUTTON_MAP = {
     0: K.Key_Return,   # A / Cross: Select
     1: K.Key_Escape,   # B / Circle: Back
-    6: K.Key_Home,     # Select / Share
-    7: K.Key_Home,     # Start / Options
 }
+
+# Select / Share (6) and Start / Options (7): go home.
+# If your controller numbers them differently, watch the console: unmapped
+# button presses are printed as "Gamepad button: N".
+HOME_BUTTONS = (6, 7)
 
 STICK_THRESHOLD = 0.6
 POLL_INTERVAL = 16
@@ -39,6 +45,7 @@ class GamepadBridge(QObject):
         self.pg = None
         self.available = False
 
+        self._timer = None
         self._sticks = {}
         self._joys = []
 
@@ -86,6 +93,14 @@ class GamepadBridge(QObject):
 
             except Exception as error:
                 print(f"Could not initialize controller: {error}")
+
+    def _go_home(self):
+        """Select/Start: ask the main window to go home."""
+
+        go_home = getattr(self.target, "go_home", None)
+
+        if go_home is not None:
+            go_home()
 
     def _send(self, key):
         """Send a press and release to the active application."""
@@ -197,10 +212,17 @@ class GamepadBridge(QObject):
                     self._handle_hat(event)
 
                 elif event.type == pg.JOYBUTTONDOWN:
+
+                    if event.button in HOME_BUTTONS:
+                        self._go_home()
+                        continue
+
                     key = BUTTON_MAP.get(event.button)
 
                     if key is not None:
                         self._send(key)
+                    else:
+                        print(f"Gamepad button: {event.button}")
 
                 elif event.type == pg.JOYAXISMOTION:
                     self._handle_axis(event)

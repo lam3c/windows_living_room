@@ -1,4 +1,3 @@
-
 """Main window: page navigation, mouse input and embedded web apps."""
 
 from PySide6.QtCore import QEvent, QTimer, Qt
@@ -12,14 +11,16 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import config, theme
+from . import theme
 from .home import HomeScreen
 from .local_library import LibraryPage, VideoScreen
 from .media.page import MusicPage
 from .media.player import MediaPlayer
 from .movies.page import MoviesPage
 from .movies.tmdb import TmdbClient
+from .intro import LogoClosing
 from .navbar import (
+    POWER,
     PROFILE,
     SEARCH,
     SETTINGS,
@@ -59,11 +60,19 @@ class Placeholder(QWidget):
 
 class MainWindow(QMainWindow):
 
+    # Home-screen tile title (lower case) -> (profile name, website).
+    # Each site keeps its own saved login in its own profile folder.
     WEB_APPS = {
-        "youtube": (
-            "youtube",
-            "https://www.youtube.com/tv",
-        ),
+        "youtube": ("youtube", "https://www.youtube.com/tv"),
+        "netflix": ("netflix", "https://www.netflix.com/browse"),
+        "prime video": ("primevideo", "https://www.primevideo.com"),
+        "disney+": ("disneyplus", "https://www.disneyplus.com"),
+        "spotify": ("spotify", "https://open.spotify.com"),
+        "twitch": ("twitch", "https://www.twitch.tv"),
+        "crunchyroll": ("crunchyroll", "https://www.crunchyroll.com"),
+        "steam": ("steam", "https://store.steampowered.com"),
+        "stremio": ("stremio", "https://web.stremio.com"),
+        "plex": ("plex", "https://app.plex.tv"),
     }
 
     def __init__(self):
@@ -143,6 +152,8 @@ class MainWindow(QMainWindow):
 
         self.nav_focused = False
         self.web = None
+        self._closing = False
+        self.input_locked = False   # True while the opening animation plays
 
         self._focus_page()
 
@@ -245,6 +256,71 @@ class MainWindow(QMainWindow):
         elif index == PROFILE:
             self.show_toast("Profile — coming soon")
 
+        elif index == POWER:
+            self.quit_app()
+
+    # ---------------------------------------------------------
+    # Closing the app
+
+    def quit_app(self):
+        """Power button: play the closing animation, then exit."""
+        if self._closing:
+            return
+
+        self._closing = True
+
+        self.player.pause()
+        self.toast.hide()
+
+        # Closing: the screen swipes closed over the app, then the logo
+        # animation plays backwards (name and logo slide into the line, which
+        # then disappears), and only then does the app quit.
+        self._logo_out = LogoClosing(self)
+        self._logo_out.done.connect(QApplication.quit)
+
+    # ---------------------------------------------------------
+    # Startup
+
+    def is_ready(self) -> bool:
+        """True once the app has loaded what the first screen needs.
+
+        The opening animation waits on its logo until this is True, then the
+        screen swipes open.
+        """
+        home = self.home
+
+        if not home.client.configured():
+            return True            # nothing to wait for (the home screen explains why)
+
+        if home._pending > 0:
+            return False           # movie rows are still loading
+
+        return bool(home._category_rows or home._errors)
+
+    # ---------------------------------------------------------
+    # Going home
+
+    def go_home(self):
+        if self._closing or self.input_locked:
+            return
+
+        """Select/Start on the controller, Esc on the keyboard.
+
+        From a web app (YouTube, Netflix, ...) this closes it and returns to
+        where you came from. From a video it closes the video. Anywhere else
+        it jumps to the Home tab. It never changes fullscreen.
+        """
+        if self.web is not None:
+            self._close_web()
+            return
+
+        if self.video.active:
+            self.video.handle_key(K.Key_Escape)
+            return
+
+        self.nav.show()
+        self._select_tab(0)
+
     # ---------------------------------------------------------
     # Fullscreen management
 
@@ -258,7 +334,14 @@ class MainWindow(QMainWindow):
             self.setCursor(Qt.CursorShape.BlankCursor)
 
     def eventFilter(self, watched, event):
-        """Handle fullscreen shortcuts without blocking normal Qt events."""
+        """Handle global shortcuts without blocking normal Qt events."""
+
+        # While the opening or closing animation plays, ignore the keyboard and controller.
+        if (self._closing or self.input_locked) and event.type() in (
+            QEvent.Type.KeyPress,
+            QEvent.Type.KeyRelease,
+        ):
+            return True
 
         if event.type() == QEvent.Type.KeyPress:
             if event.isAutoRepeat():
@@ -270,11 +353,20 @@ class MainWindow(QMainWindow):
                 self.toggle_fullscreen()
                 return True
 
-            if key == K.Key_Escape and self.isFullScreen() and not self.video.active:
-                self.showNormal()
-                self.unsetCursor()
-                self.activateWindow()
-                return True
+            # Only a real keyboard press is "spontaneous". The controller sends
+            # synthetic keys, so its B button (Escape) passes through untouched
+            # and acts as Back inside YouTube instead of leaving fullscreen.
+            if key == K.Key_Escape and event.spontaneous():
+
+                if self.web is not None:
+                    self.go_home()
+                    return True
+
+                if self.isFullScreen() and not self.video.active:
+                    self.showNormal()
+                    self.unsetCursor()
+                    self.activateWindow()
+                    return True
 
         # Essential: every unhandled event must return False.
         return False
@@ -337,7 +429,10 @@ class MainWindow(QMainWindow):
                 K.Key_Enter,
                 K.Key_Space,
             ):
-                if self.nav.index in (
+                if self.nav.index == POWER:
+                    self.quit_app()
+
+                elif self.nav.index in (
                     SEARCH,
                     SETTINGS,
                     PROFILE,
@@ -376,7 +471,7 @@ class MainWindow(QMainWindow):
     # ---------------------------------------------------------
     # Embedded web apps
 
-    def _open_web(self, key: str, url: str):
+    def _open_web(self, key: str, url: str, item=None):
         if self.web is not None:
             return
 
@@ -391,15 +486,16 @@ class MainWindow(QMainWindow):
             return
 
         try:
-            settings = config.load()
-
             self.page.focus_out()
 
+            # No user agent passed: YouTube picks its own TV identity,
+            # every other site gets a normal desktop browser identity.
             self.web = WebApp(
                 key,
                 url,
-                settings.get("tv_user_agent", ""),
                 parent=self.stack,
+                title=item.title if item else key,
+                domain=item.domain if item else "",
             )
 
             self.web.closed.connect(self._close_web)
@@ -456,16 +552,14 @@ class MainWindow(QMainWindow):
             and app_key in self.WEB_APPS
         ):
             key, url = self.WEB_APPS[app_key]
-            self._open_web(key, url)
+            self._open_web(key, url, item)
             return
 
-        verb = (
-            "Launching"
-            if item.kind == "app"
-            else "Playing"
-        )
+        if item.kind == "app":
+            self.show_toast(f"{item.title} — not linked yet")
+            return
 
-        self.show_toast(f"{verb}: {item.title}")
+        self.show_toast(f"Playing: {item.title}")
 
     def _on_movie_activated(self, movie):
         self.show_toast(
