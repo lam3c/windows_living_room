@@ -32,6 +32,13 @@ from .theme import S, font
 
 BG = QColor(11, 12, 15)
 
+# How the screen opens once everything is ready.
+#   True  = the screen splits open from the centre to the top and bottom.
+#   False = a gentle fade into the app (no sliding).
+SWIPE_OPEN_STARTUP = False   # when Windows Living Room itself starts
+SWIPE_OPEN_APPS = False      # when an app such as YouTube has loaded
+FADE_OPEN_MS = 900           # length of the fade
+
 # Web-app loading screen (Curtain)
 MIN_MS = 3200           # shortest time before the screen opens
 OPEN_MS = 1800          # the screen splits open
@@ -249,6 +256,9 @@ class LogoOpening(_Overlay):
         """The app is ready: swipe open as soon as the logo has played."""
         self._ready = True
 
+    def _open_ms(self) -> int:
+        return OPEN_MS if SWIPE_OPEN_STARTUP else FADE_OPEN_MS
+
     def _begin_open(self, t: int) -> None:
         # One picture of the app, taken with this overlay out of the way.
         # Nothing is painted in between, so there is no flicker.
@@ -271,7 +281,7 @@ class LogoOpening(_Overlay):
                 self._begin_open(t)
                 t = self._clock.elapsed()
 
-        if self._open_at is not None and t - self._open_at >= OPEN_MS:
+        if self._open_at is not None and t - self._open_at >= self._open_ms():
             if not self._finished:
                 self._finished = True
                 self._timer.stop()
@@ -295,24 +305,30 @@ class LogoOpening(_Overlay):
 
         open_p = 0.0
         if self._open_at is not None:
-            open_p = _clamp((t - self._open_at) / OPEN_MS)
+            open_p = _clamp((t - self._open_at) / self._open_ms())
 
-        # The app, frozen, behind the two panels once the screen starts to open.
+        # The app, frozen, behind the cover once the screen starts to open.
         if self._shot is not None:
             p.drawPixmap(self.rect(), self._shot)
         else:
             p.fillRect(self.rect(), BG)
 
-        # Two panels that part slowly from the centre to the top and bottom.
-        panel = cy * (1 - _in_out(open_p))
-        p.fillRect(QRectF(0, 0, w, panel + 1), BG)
-        p.fillRect(QRectF(0, h - panel - 1, w, panel + 1), BG)
+        if SWIPE_OPEN_STARTUP:
+            # Two panels that part slowly from the centre to the top and bottom.
+            panel = cy * (1 - _in_out(open_p))
+            p.fillRect(QRectF(0, 0, w, panel + 1), BG)
+            p.fillRect(QRectF(0, h - panel - 1, w, panel + 1), BG)
 
-        if open_p > 0:
-            fade = (1 - open_p) ** 2 * 0.4
-            p.setPen(QPen(_alpha(QColor(255, 255, 255), fade), S(1.5)))
-            p.drawLine(QPointF(0, panel), QPointF(w, panel))
-            p.drawLine(QPointF(0, h - panel), QPointF(w, h - panel))
+            if open_p > 0:
+                fade = (1 - open_p) ** 2 * 0.4
+                p.setPen(QPen(_alpha(QColor(255, 255, 255), fade), S(1.5)))
+                p.drawLine(QPointF(0, panel), QPointF(w, panel))
+                p.drawLine(QPointF(0, h - panel), QPointF(w, h - panel))
+        else:
+            # No sliding: the cover simply melts away and the app appears.
+            p.setOpacity(1 - _in_out(open_p))
+            p.fillRect(self.rect(), BG)
+            p.setOpacity(1.0)
 
         # The logo plays, rests, and fades gently as the screen opens.
         content = 1 - _soft_out(_clamp(open_p / 0.35))
@@ -366,21 +382,15 @@ class LogoClosing(_Overlay):
             panel = cy * _in_out(close_p)
             p.fillRect(QRectF(0, 0, w, panel + 1), BG)
             p.fillRect(QRectF(0, h - panel - 1, w, panel + 1), BG)
-
+                       
             seam = close_p ** 2 * 0.4
             p.setPen(QPen(_alpha(QColor(255, 255, 255), seam), S(1.5)))
             p.drawLine(QPointF(0, panel), QPointF(w, panel))
             p.drawLine(QPointF(0, h - panel), QPointF(w, h - panel))
-
-            # The finished logo fades in just as the panels meet.
-            content = 1 - _soft_out(_clamp((1 - close_p) / 0.35))
-            _paint_logo(p, w, h, 1.0, content, self.text)
             return
-
-        # The screen is closed: the logo animation, backwards.
+        
+        # The screen is closed: a short rest on the empty screen, then the app quits.
         p.fillRect(self.rect(), BG)
-        back = _clamp((t - CLOSE_MS) / LOGO_BACK_MS)
-        _paint_logo(p, w, h, 1 - back, 1.0, self.text)
 
 
 # ---------------------------------------------------------------------------
@@ -430,6 +440,9 @@ class Curtain(QWidget):
         self.setGeometry(parent.rect())
         self.raise_()
         self.show()
+
+    def _open_ms(self) -> int:
+        return OPEN_MS if SWIPE_OPEN_APPS else FADE_OPEN_MS
 
     # Control
     def set_icon(self, pixmap) -> None:
@@ -487,7 +500,7 @@ class Curtain(QWidget):
             self._begin_open(t)
             t = self._clock.elapsed()
 
-        if self._open_at is not None and t - self._open_at >= OPEN_MS:
+        if self._open_at is not None and t - self._open_at >= self._open_ms():
             if not self._finished:
                 self._finished = True
                 self._timer.stop()
@@ -546,28 +559,34 @@ class Curtain(QWidget):
 
         open_p = 0.0
         if self._open_at is not None:
-            open_p = _clamp((t - self._open_at) / OPEN_MS)
+            open_p = _clamp((t - self._open_at) / self._open_ms())
 
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
 
-        # The page, frozen, behind the two panels.
+        # The page, frozen, behind the cover.
         if self._shot is not None:
             p.drawPixmap(self.rect(), self._shot)
         elif self._open_at is None:
             p.fillRect(self.rect(), self.bg)
 
-        # Two panels that part slowly from the centre to the top and bottom.
-        panel = cy * (1 - _in_out(open_p))
-        p.fillRect(QRectF(0, 0, w, panel + 1), self.bg)
-        p.fillRect(QRectF(0, h - panel - 1, w, panel + 1), self.bg)
+        if SWIPE_OPEN_APPS:
+            # Two panels that part slowly from the centre to the top and bottom.
+            panel = cy * (1 - _in_out(open_p))
+            p.fillRect(QRectF(0, 0, w, panel + 1), self.bg)
+            p.fillRect(QRectF(0, h - panel - 1, w, panel + 1), self.bg)
 
-        if open_p > 0:
-            fade = (1 - open_p) ** 2 * 0.4
-            p.setPen(QPen(_alpha(QColor(255, 255, 255), fade), S(1.5)))
-            p.drawLine(QPointF(0, panel), QPointF(w, panel))
-            p.drawLine(QPointF(0, h - panel), QPointF(w, h - panel))
+            if open_p > 0:
+                fade = (1 - open_p) ** 2 * 0.4
+                p.setPen(QPen(_alpha(QColor(255, 255, 255), fade), S(1.5)))
+                p.drawLine(QPointF(0, panel), QPointF(w, panel))
+                p.drawLine(QPointF(0, h - panel), QPointF(w, h - panel))
+        else:
+            # No sliding: the cover simply melts away and the page appears.
+            p.setOpacity(1 - _in_out(open_p))
+            p.fillRect(self.rect(), self.bg)
+            p.setOpacity(1.0)
 
         # Content fades away gently as the screen starts to open.
         content = 1 - _soft_out(_clamp(open_p / 0.35))

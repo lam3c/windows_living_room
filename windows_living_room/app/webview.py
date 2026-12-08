@@ -1,3 +1,4 @@
+
 """Embedded web apps with a dedicated LG webOS 26-style YouTube profile.
 
 The YouTube profile presents LG's documented webOS 26 browser identity and
@@ -22,7 +23,7 @@ from PySide6.QtWebEngineCore import (
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
-from . import config, userscripts
+from . import config
 from .appicons import icons
 from .intro import Curtain
 
@@ -119,6 +120,232 @@ def is_desktop_page(host: str, path: str) -> bool:
             or path.startswith(DESKTOP_PATHS)
         )
     )
+
+
+# ------------------------------------------------------------
+# YouTube thumbnail enhancement
+# ------------------------------------------------------------
+
+# Runs in Chromium's main world so it can observe YouTube's DOM, custom
+# elements, and shadow roots. It only upgrades known YouTube thumbnail URLs;
+# it does not alter video requests, codecs, or browser identity.
+YOUTUBE_THUMBNAIL_ENHANCER = r"""
+(() => {
+    "use strict";
+
+    if (window.__WLR_THUMBNAIL_ENHANCER__) return;
+    window.__WLR_THUMBNAIL_ENHANCER__ = true;
+
+    const resultCache = new Map();
+    const pending = new Map();
+    const imageStates = new WeakMap();
+    const waitingImages = new WeakSet();
+    const backgroundStates = new WeakMap();
+    const observedRoots = new WeakSet();
+    const MAX_CACHE = 700;
+
+    function thumbnailInfo(source) {
+        if (!source || typeof source !== "string") return null;
+        try {
+            const url = new URL(source, location.href);
+            if (!/(^|\.)ytimg\.com$/i.test(url.hostname)) return null;
+            const match = url.pathname.match(
+                /\/(vi|vi_webp|vi_invideo|an_webp)\/([^/]+)\/(default|mqdefault|hqdefault|sddefault|maxresdefault|hq720)\.(jpg|webp)$/i
+            );
+            if (!match) return null;
+            return {
+                url,
+                videoId: match[2],
+                filename: match[3].toLowerCase(),
+                extension: match[4].toLowerCase()
+            };
+        } catch (_) {
+            return null;
+        }
+    }
+
+    function candidateUrls(source) {
+        const info = thumbnailInfo(source);
+        if (!info) return [];
+        if (["maxresdefault", "hq720"].includes(info.filename)) return [];
+
+        const names = info.filename === "sddefault"
+            ? ["maxresdefault", "hq720"]
+            : ["maxresdefault", "hq720", "sddefault"];
+        const candidates = [];
+        const extensions = info.extension === "webp" ? ["webp", "jpg"] : ["jpg", "webp"];
+        for (const name of names) {
+            for (const extension of extensions) {
+                const candidate = new URL(info.url.href);
+                candidate.pathname = candidate.pathname.replace(
+                    /\/[^/]+\.(jpg|webp)$/i,
+                    `/${name}.${extension}`
+                );
+                if (!candidates.includes(candidate.href)) candidates.push(candidate.href);
+            }
+        }
+        return candidates;
+    }
+
+    function probe(url) {
+        if (resultCache.has(url)) return Promise.resolve(resultCache.get(url));
+        if (pending.has(url)) return pending.get(url);
+
+        const task = new Promise(resolve => {
+            const image = new Image();
+            image.onload = () => resolve({
+                url,
+                width: image.naturalWidth || 0,
+                height: image.naturalHeight || 0
+            });
+            image.onerror = () => resolve(null);
+            image.src = url;
+        }).then(result => {
+            resultCache.set(url, result);
+            if (resultCache.size > MAX_CACHE) resultCache.clear();
+            return result;
+        }).finally(() => pending.delete(url));
+
+        pending.set(url, task);
+        return task;
+    }
+
+    async function bestUpgrade(source, currentWidth) {
+        const candidates = candidateUrls(source);
+        if (!candidates.length) return null;
+
+        // Test the known high-resolution variants in parallel. A YouTube
+        // maxresdefault URL can exist as a tiny placeholder, so dimensions
+        // are checked rather than treating HTTP success as proof of quality.
+        const results = await Promise.all(candidates.map(probe));
+        const usable = results
+            .filter(item => item && item.width >= 640 && item.width > currentWidth + 32)
+            .sort((a, b) => b.width - a.width);
+        return usable[0] || null;
+    }
+
+    function isNearViewport(element) {
+        const rect = element.getBoundingClientRect();
+        return rect.width > 40 && rect.height > 30 &&
+            rect.bottom > -500 && rect.right > -500 &&
+            rect.top < innerHeight + 500 && rect.left < innerWidth + 500;
+    }
+
+    async function upgradeImage(image) {
+        if (!(image instanceof HTMLImageElement) || !isNearViewport(image)) return;
+        const source = image.currentSrc || image.getAttribute("src") || "";
+        if (!thumbnailInfo(source)) return;
+
+        const oldState = imageStates.get(image);
+        if (oldState === source) return;
+
+        // Wait for the original image before recording its state. Otherwise
+        // the load callback would see the same source as already processed.
+        if (!image.complete) {
+            if (!waitingImages.has(image)) {
+                waitingImages.add(image);
+                image.addEventListener("load", () => {
+                    waitingImages.delete(image);
+                    upgradeImage(image);
+                }, { once: true });
+            }
+            return;
+        }
+        imageStates.set(image, source);
+        const originalWidth = image.naturalWidth || 0;
+        const upgrade = await bestUpgrade(source, originalWidth);
+        if (!upgrade) return;
+        if ((image.currentSrc || image.getAttribute("src") || "") !== source) return;
+        if (!image.isConnected) return;
+
+        image.removeAttribute("srcset");
+        image.src = upgrade.url;
+        imageStates.set(image, upgrade.url);
+        console.info(`[WLR] Thumbnail upgraded ${originalWidth}px -> ${upgrade.width}px`);
+    }
+
+    function extractBackgroundUrls(value) {
+        if (!value || value === "none") return [];
+        return [...value.matchAll(/url\((?:"|')?(.*?)(?:"|')?\)/gi)]
+            .map(match => match[1])
+            .filter(Boolean);
+    }
+
+    async function upgradeBackground(element) {
+        if (!(element instanceof Element) || !isNearViewport(element)) return;
+        const background = getComputedStyle(element).backgroundImage;
+        const source = extractBackgroundUrls(background)
+            .find(url => thumbnailInfo(url));
+        if (!source || backgroundStates.get(element) === source) return;
+        backgroundStates.set(element, source);
+
+        const upgrade = await bestUpgrade(source, 0);
+        if (!upgrade || !element.isConnected) return;
+        const latest = getComputedStyle(element).backgroundImage;
+        if (!latest.includes(source)) return;
+        element.style.backgroundImage = latest.replace(source, upgrade.url);
+        backgroundStates.set(element, upgrade.url);
+        console.info(`[WLR] Background thumbnail upgraded to ${upgrade.width}px`);
+    }
+
+    function inspectElement(element) {
+        if (!(element instanceof Element)) return;
+        if (element instanceof HTMLImageElement) upgradeImage(element);
+        else upgradeBackground(element);
+        if (element.shadowRoot) observeRoot(element.shadowRoot);
+    }
+
+    function inspectTree(root) {
+        if (!root || !root.querySelectorAll) return;
+        if (root instanceof Element) inspectElement(root);
+        root.querySelectorAll("*").forEach(inspectElement);
+    }
+
+    function observeRoot(root) {
+        if (!root || observedRoots.has(root)) return;
+        observedRoots.add(root);
+        const observer = new MutationObserver(records => {
+            for (const record of records) {
+                if (record.type === "attributes") inspectElement(record.target);
+                for (const node of record.addedNodes) {
+                    if (node.nodeType === Node.ELEMENT_NODE) inspectTree(node);
+                }
+            }
+        });
+        observer.observe(root, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ["src", "srcset", "style", "class"]
+        });
+        inspectTree(root instanceof Document ? root.documentElement : root);
+    }
+
+    if (!Element.prototype.__wlrAttachShadowPatched) {
+        const originalAttachShadow = Element.prototype.attachShadow;
+        Element.prototype.attachShadow = function(options) {
+            const shadow = originalAttachShadow.call(this, options);
+            observeRoot(shadow);
+            return shadow;
+        };
+        Object.defineProperty(Element.prototype, "__wlrAttachShadowPatched", {
+            value: true,
+            configurable: false
+        });
+    }
+
+    function start() {
+        observeRoot(document);
+        console.info("[WLR] Thumbnail enhancer active; observing document and shadow roots");
+    }
+
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", start, { once: true });
+    } else {
+        start();
+    }
+})();
+"""
 
 
 # ------------------------------------------------------------
@@ -377,57 +604,71 @@ HARDWARE_DIAGNOSTICS = r"""
         }));
     });
 
-    // Page information
+    // Walk the document and open shadow roots. YouTube TV renders much of
+    // its interface inside custom elements, so document.images alone is not
+    // a reliable inventory of the thumbnails actually displayed.
+    const allElements = [];
+    const visitedRoots = new Set();
+    function walkRoot(root) {
+        if (!root || visitedRoots.has(root)) return;
+        visitedRoots.add(root);
+        if (root instanceof Element) allElements.push(root);
+        if (root.querySelectorAll) {
+            root.querySelectorAll("*").forEach(element => {
+                allElements.push(element);
+                if (element.shadowRoot) walkRoot(element.shadowRoot);
+            });
+        }
+    }
+    walkRoot(document);
+
+    const imageElements = allElements.filter(element => element instanceof HTMLImageElement);
+    const thumbnailElements = [];
+    for (const element of allElements) {
+        const rect = element.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0 || rect.bottom < -500 || rect.top > innerHeight + 500) continue;
+        const sources = [];
+        if (element instanceof HTMLImageElement) {
+            sources.push(element.currentSrc, element.src, element.getAttribute("src"));
+            if (element.srcset) sources.push(...element.srcset.split(",").map(item => item.trim().split(/\s+/)[0]));
+        }
+        const background = getComputedStyle(element).backgroundImage;
+        if (background && background !== "none") {
+            for (const match of background.matchAll(/url\((?:"|')?(.*?)(?:"|')?\)/gi)) sources.push(match[1]);
+        }
+        const unique = [...new Set(sources.filter(Boolean))];
+        const ytSources = unique.filter(source => /ytimg\.com|googleusercontent\.com/i.test(source));
+        if (ytSources.length) {
+            thumbnailElements.push({
+                tag: element.tagName.toLowerCase(),
+                className: String(element.className || "").slice(0, 120),
+                sources: ytSources.slice(0, 4),
+                naturalWidth: element instanceof HTMLImageElement ? element.naturalWidth : null,
+                naturalHeight: element instanceof HTMLImageElement ? element.naturalHeight : null,
+                displayedWidth: Math.round(rect.width),
+                displayedHeight: Math.round(rect.height)
+            });
+        }
+    }
+
+    const thumbnailResources = performance.getEntriesByType("resource")
+        .map(entry => entry.name)
+        .filter(url => /ytimg\.com|googleusercontent\.com/i.test(url))
+        .slice(-60);
+
     report.page = {
         url: location.origin + location.pathname,
         title: document.title,
         readyState: document.readyState,
         imageCount: document.images.length,
-        videoCount: document.querySelectorAll("video").length,
-        documentWidth:
-            document.documentElement.scrollWidth,
-        documentHeight:
-            document.documentElement.scrollHeight
+        imageCountIncludingShadowDom: imageElements.length,
+        thumbnailElementCount: thumbnailElements.length,
+        videoCount: allElements.filter(element => element instanceof HTMLVideoElement).length,
+        documentWidth: document.documentElement.scrollWidth,
+        documentHeight: document.documentElement.scrollHeight
     };
-
-    // Inspect visible images to understand thumbnail delivery.
-    const images = Array.from(document.images)
-        .filter(image => {
-            const rect = image.getBoundingClientRect();
-
-            return (
-                image.complete &&
-                image.naturalWidth > 0 &&
-                rect.width > 0 &&
-                rect.height > 0
-            );
-        })
-        .slice(0, 30);
-
-    report.images = images.map(image => {
-        let source = null;
-
-        try {
-            const url = new URL(image.currentSrc || image.src);
-            source = url.hostname + url.pathname;
-        } catch (error) {
-            source = "unavailable";
-        }
-
-        const rect = image.getBoundingClientRect();
-
-        return {
-            source: source,
-            naturalWidth: image.naturalWidth,
-            naturalHeight: image.naturalHeight,
-            displayedWidth: Math.round(rect.width),
-            displayedHeight: Math.round(rect.height),
-            hasSrcset: Boolean(image.srcset),
-            loading: image.loading,
-            complete: image.complete
-        };
-    });
-
+    report.images = thumbnailElements.slice(0, 50);
+    report.thumbnailResources = thumbnailResources;
     Promise.all(capabilityPromises).then(results => {
         for (const result of results) {
             report.mediaCapabilities[result.name] = result;
@@ -514,13 +755,12 @@ class WebApp(QWidget):
         self.profile.setHttpUserAgent(user_agent)
 
         if self.youtube:
-            # Tampermonkey-style scripts from ~/.windows_living_room/userscripts
-            userscripts.install(self.profile)
-
-        if self.youtube:
             # webOS profile uses a normal English TV locale. This affects the
             # HTTP Accept-Language header, not the machine's Windows locale.
             self.profile.setHttpAcceptLanguage("en-US,en;q=0.9")
+
+        if self.youtube:
+            self._install_thumbnail_enhancer()
 
         # Browser page.
         self.page = QWebEnginePage(self.profile, self)
@@ -631,6 +871,27 @@ class WebApp(QWidget):
         script.setRunsOnSubFrames(True)
 
         self.profile.scripts().insert(script)
+
+    def _install_thumbnail_enhancer(self):
+        """Install the integrated YouTube thumbnail enhancer in Chromium."""
+        scripts = self.profile.scripts()
+        script_name = "wlr-integrated-youtube-thumbnail-enhancer"
+
+        # Avoid duplicate registration if this method is ever called again.
+        if not scripts.find(script_name):
+            script = QWebEngineScript()
+            script.setName(script_name)
+            script.setSourceCode(YOUTUBE_THUMBNAIL_ENHANCER)
+            script.setInjectionPoint(
+                QWebEngineScript.InjectionPoint.DocumentCreation
+            )
+            script.setWorldId(
+                QWebEngineScript.ScriptWorldId.MainWorld
+            )
+            script.setRunsOnSubFrames(False)
+            scripts.insert(script)
+
+        print("YouTube thumbnail enhancer: installed")
 
     def _keep_tv_interface(self, url):
         if (

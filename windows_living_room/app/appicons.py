@@ -11,8 +11,15 @@ import re
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QFileInfo, QObject, QUrl, Signal
-from PySide6.QtGui import QPixmap
+from PySide6.QtCore import QFileInfo, QObject, QPointF, Qt, QUrl, Signal
+from PySide6.QtGui import (
+    QColor,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPixmap,
+    QRadialGradient,
+)
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PySide6.QtWidgets import QFileIconProvider
 
@@ -29,6 +36,69 @@ LOCAL_EXES = {
              r"C:\Program Files\Plex\Plex\Plex.exe"],
     "Stremio": [os.path.expandvars(r"%LOCALAPPDATA%\Programs\LNV\Stremio-4\stremio.exe")],
 }
+
+
+def _ambient_icon() -> QPixmap:
+    """Built-in icon for the Ambient tile: a quiet sunrise over two hills."""
+    size = 256
+    pm = QPixmap(size, size)
+    pm.fill(Qt.GlobalColor.transparent)
+
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+    # Sky (solid to every corner, so the icon fills its round tile).
+    sky = QLinearGradient(0, 0, 0, size)
+    sky.setColorAt(0.00, QColor("#131838"))
+    sky.setColorAt(0.50, QColor("#4b3578"))
+    sky.setColorAt(0.78, QColor("#e5796b"))
+    sky.setColorAt(1.00, QColor("#f7c27b"))
+    p.fillRect(pm.rect(), sky)
+
+    p.setPen(Qt.PenStyle.NoPen)
+
+    for x, y, r, alpha in (
+        (52, 44, 2.2, 200), (110, 28, 1.6, 160), (190, 52, 2.0, 190),
+        (150, 84, 1.4, 130), (78, 92, 1.4, 120), (222, 100, 1.6, 120),
+    ):
+        p.setBrush(QColor(255, 255, 255, alpha))
+        p.drawEllipse(QPointF(x, y), r, r)
+
+    sun = QPointF(128, 168)
+    glow = QRadialGradient(sun, 110)
+    glow.setColorAt(0.0, QColor(255, 214, 150, 190))
+    glow.setColorAt(1.0, QColor(255, 214, 150, 0))
+    p.setBrush(glow)
+    p.drawEllipse(sun, 110, 110)
+
+    p.setBrush(QColor("#ffe6b0"))
+    p.drawEllipse(sun, 34, 34)
+
+    back = QPainterPath()
+    back.moveTo(0, 190)
+    back.cubicTo(60, 150, 110, 176, 150, 184)
+    back.cubicTo(190, 192, 225, 160, 256, 172)
+    back.lineTo(256, 256)
+    back.lineTo(0, 256)
+    back.closeSubpath()
+    p.setBrush(QColor("#3a2a5c"))
+    p.drawPath(back)
+
+    front = QPainterPath()
+    front.moveTo(0, 222)
+    front.cubicTo(70, 196, 120, 236, 180, 216)
+    front.cubicTo(215, 205, 240, 208, 256, 214)
+    front.lineTo(256, 256)
+    front.lineTo(0, 256)
+    front.closeSubpath()
+    p.setBrush(QColor("#1a1534"))
+    p.drawPath(front)
+
+    p.end()
+    return pm
+
+
+BUILTIN = {"Ambient": _ambient_icon}
 
 
 def _slug(name: str) -> str:
@@ -50,6 +120,9 @@ class IconStore(QObject):
 
     def get(self, name: str, domain: str = "") -> QPixmap | None:
         if name in self._mem:
+            return self._mem[name]
+        if name in BUILTIN:
+            self._mem[name] = BUILTIN[name]()
             return self._mem[name]
         path = CACHE_DIR / f"{_slug(name)}.png"
         if path.exists():

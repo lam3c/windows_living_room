@@ -25,6 +25,7 @@ from .navbar import (
     NavBar,
 )
 from .settings import SettingsOverlay
+from .ambient import AmbientOverlay
 from .theme import S, font
 
 
@@ -77,6 +78,12 @@ class MainWindow(QMainWindow):
         super().__init__()
 
         self.setWindowTitle("Windows Living Room")
+
+        # State used by _can_idle(), set before the ambient overlay exists.
+        self.nav_focused = False
+        self.web = None
+        self._closing = False
+        self.input_locked = False   # True while the opening animation plays
 
         root = QWidget()
         layout = QVBoxLayout(root)
@@ -145,10 +152,7 @@ class MainWindow(QMainWindow):
         # Settings overlay (lives in settings.py; opened from the gear icon)
         self.settings = SettingsOverlay(self)
 
-        self.nav_focused = False
-        self.web = None
-        self._closing = False
-        self.input_locked = False   # True while the opening animation plays
+        self.ambient = AmbientOverlay(self, can_show=self._can_idle)
 
         self._focus_page()
 
@@ -163,6 +167,18 @@ class MainWindow(QMainWindow):
     @property
     def page(self):
         return self.pages[self.nav.selected]
+
+    # ---------------------------------------------------------
+    # Idle / ambient overlay
+
+    def _can_idle(self):
+        return not (
+            self._closing
+            or self.input_locked
+            or self.web is not None
+            or self.video.active
+            or self.settings.isVisible()
+        )
 
     # ---------------------------------------------------------
     # Layout
@@ -290,15 +306,15 @@ class MainWindow(QMainWindow):
     # Going home
 
     def go_home(self):
-        if self._closing or self.input_locked:
-            return
-
         """Select/Start on the controller, Esc on the keyboard.
 
         From a web app (YouTube, Netflix, ...) this closes it and returns to
         where you came from. From a video it closes the video. Anywhere else
         it jumps to the Home tab. It never changes fullscreen.
         """
+        if self._closing or self.input_locked:
+            return
+
         if self.web is not None:
             self._close_web()
             return
@@ -524,6 +540,9 @@ class MainWindow(QMainWindow):
 
     def _on_activated(self, item):
         app_key = item.title.casefold()
+        if item.kind == "app" and app_key == "ambient":
+            self.ambient.open()
+            return
 
         if (
             item.kind == "app"

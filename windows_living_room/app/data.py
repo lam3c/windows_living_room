@@ -16,6 +16,7 @@ class Item:
    
 APPS = [
    Item("YouTube", "app", domain="youtube.com"),
+   Item("Ambient", "app"),
    Item("Netflix", "app", domain="netflix.com"),
    Item("Prime Video", "app", domain="primevideo.com"),
    Item("Disney+", "app", domain="disneyplus.com"),

@@ -99,6 +99,8 @@ def install(profile) -> list:
 
     try:
         FOLDER.mkdir(parents=True, exist_ok=True)
+        print("USERSCRIPTS DIRECTORY:", FOLDER)
+        print("DIRECTORY EXISTS:", FOLDER.exists())
         files = sorted(FOLDER.glob("*.js"))
     except OSError:
         return []
