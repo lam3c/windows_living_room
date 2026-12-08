@@ -1,4 +1,3 @@
-
 """Top navigation bar with grouped controls and internet status."""
 
 import math
@@ -39,11 +38,10 @@ TABS = [
     "Library",
 ]
 
-SEARCH = 0
+# Index 0 is unused: tabs are 1..len(TABS), then the two icon buttons.
 SETTINGS = len(TABS) + 1
-PROFILE = len(TABS) + 2
-POWER = len(TABS) + 3
-COUNT = len(TABS) + 4
+POWER = len(TABS) + 2
+COUNT = len(TABS) + 3
 
 POWER_RED = QColor(232, 65, 56)
 
@@ -143,7 +141,7 @@ class NavBar(QWidget):
 
     def move(self, delta: int) -> None:
         self.index = max(
-            0,
+            1,
             min(COUNT - 1, self.index + delta),
         )
 
@@ -216,7 +214,7 @@ class NavBar(QWidget):
     # ---------------------------------------------------------
 
     def _group_rect(self):
-        width = S(370)
+        width = S(256)
         height = S(64)
 
         return QRectF(
@@ -250,22 +248,12 @@ class NavBar(QWidget):
         group = self._group_rect()
         x = group.left() + S(10)
 
-        rects[SEARCH] = QRectF(
-            x, y + S(3), diameter, diameter
-        )
-        x += diameter + S(4)
-
         # The Wi-Fi indicator and clock are deliberately
         # display-only; they are not controller focus targets.
         x += diameter + S(4)
         x += S(78) + S(4)
 
         rects[SETTINGS] = QRectF(
-            x, y + S(3), diameter, diameter
-        )
-        x += diameter + S(4)
-
-        rects[PROFILE] = QRectF(
             x, y + S(3), diameter, diameter
         )
         x += diameter + S(4)
@@ -282,7 +270,7 @@ class NavBar(QWidget):
         y = (self.height() - diameter) / 2 + S(3)
 
         return QRectF(
-            group.left() + S(10) + diameter + S(4),
+            group.left() + S(10),
             y,
             diameter,
             diameter,
@@ -359,7 +347,7 @@ class NavBar(QWidget):
                     theme.TEXT
                     if (
                         is_selected
-                        or index in (SEARCH, SETTINGS, POWER)
+                        or index in (SETTINGS, POWER)
                     )
                     else QColor(170, 176, 188)
                 )
@@ -393,14 +381,8 @@ class NavBar(QWidget):
                     rect.height() / 2,
                 )
 
-            if index == SEARCH:
-                self._icon_search(painter, rect, fg)
-
-            elif index == SETTINGS:
+            if index == SETTINGS:
                 self._icon_gear(painter, rect, fg)
-
-            elif index == PROFILE:
-                self._avatar(painter, rect, is_focus)
 
             elif index == POWER:
                 self._icon_power(painter, rect, fg)
@@ -429,59 +411,59 @@ class NavBar(QWidget):
     # ---------------------------------------------------------
 
     def _draw_network(self, painter):
+        """Standard Wi-Fi symbol: a dot and three arcs fanning upward.
+
+        Same white as the other icons when online, dimmed while checking,
+        red with a slash when offline.
+        """
         rect = self._network_rect()
-        center = rect.center()
 
         if self.internet_status == "online":
-            color = QColor(91, 205, 135)
+            color = QColor(225, 229, 236)
         elif self.internet_status == "offline":
             color = QColor(235, 92, 82)
         else:
-            color = QColor(170, 176, 188)
+            color = QColor(120, 126, 138)
 
         pen = QPen(
             color,
-            max(2, S(2.5)),
+            max(2, S(3)),
             Qt.PenStyle.SolidLine,
             Qt.PenCapStyle.RoundCap,
         )
         painter.setPen(pen)
         painter.setBrush(Qt.BrushStyle.NoBrush)
 
-        path = QPainterPath()
-        path.moveTo(
-            QPointF(center.x() - S(13), center.y() - S(2))
-        )
-        path.quadTo(
-            QPointF(center.x(), center.y() - S(16)),
-            QPointF(center.x() + S(13), center.y() - S(2)),
-        )
+        # All arcs share one centre near the bottom of the icon.
+        cx = rect.center().x()
+        cy = rect.center().y() + S(9)
 
-        path.moveTo(
-            QPointF(center.x() - S(8), center.y() + S(3))
-        )
-        path.quadTo(
-            QPointF(center.x(), center.y() - S(6)),
-            QPointF(center.x() + S(8), center.y() + S(3)),
-        )
-
-        path.moveTo(
-            QPointF(center.x() - S(3), center.y() + S(8))
-        )
-        path.quadTo(
-            QPointF(center.x(), center.y() + S(5)),
-            QPointF(center.x() + S(3), center.y() + S(8)),
-        )
-
-        painter.drawPath(path)
+        for radius in (S(8), S(14.5), S(21)):
+            painter.drawArc(
+                QRectF(
+                    cx - radius,
+                    cy - radius,
+                    radius * 2,
+                    radius * 2,
+                ),
+                45 * 16,
+                90 * 16,
+            )
 
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(color)
         painter.drawEllipse(
-            QPointF(center.x(), center.y() + S(12)),
-            S(2.5),
-            S(2.5),
+            QPointF(cx, cy - S(1)),
+            S(2.6),
+            S(2.6),
         )
+
+        if self.internet_status == "offline":
+            painter.setPen(pen)
+            painter.drawLine(
+                QPointF(rect.center().x() - S(15), rect.center().y() - S(14)),
+                QPointF(rect.center().x() + S(15), rect.center().y() + S(14)),
+            )
 
     def _draw_clock(self, painter):
         rect = self._clock_rect()
@@ -502,71 +484,51 @@ class NavBar(QWidget):
     # Icons
     # ---------------------------------------------------------
 
-    def _icon_search(self, painter, rect, fg):
-        center = rect.center()
-        radius = rect.width() * 0.17
-
-        pen = QPen(
-            fg,
-            max(2, S(3)),
-            Qt.PenStyle.SolidLine,
-            Qt.PenCapStyle.RoundCap,
-        )
-
-        painter.setPen(pen)
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-
-        origin = QPointF(
-            center.x() - radius * 0.3,
-            center.y() - radius * 0.3,
-        )
-
-        painter.drawEllipse(origin, radius, radius)
-
-        painter.drawLine(
-            QPointF(
-                origin.x() + radius * 0.72,
-                origin.y() + radius * 0.72,
-            ),
-            QPointF(
-                origin.x() + radius * 1.65,
-                origin.y() + radius * 1.65,
-            ),
-        )
-
     def _icon_gear(self, painter, rect, fg):
+        """Outlined cog: eight square-ish teeth around a ring with a hole."""
         center = rect.center()
-        radius = rect.width() * 0.25
+        outer = rect.width() * 0.31
+        inner = outer * 0.76
+        teeth = 8
+        pitch = math.tau / teeth
+
+        # Each tooth is a trapezoid; the gap between teeth sits on the inner radius.
+        points = []
+        for k in range(teeth):
+            a = k * pitch - math.pi / 2
+
+            for angle, radius in (
+                (a - pitch * 0.30, inner),
+                (a - pitch * 0.16, outer),
+                (a + pitch * 0.16, outer),
+                (a + pitch * 0.30, inner),
+            ):
+                points.append(
+                    QPointF(
+                        center.x() + math.cos(angle) * radius,
+                        center.y() + math.sin(angle) * radius,
+                    )
+                )
+
+        path = QPainterPath()
+        path.moveTo(points[0])
+        for point in points[1:]:
+            path.lineTo(point)
+        path.closeSubpath()
 
         pen = QPen(
             fg,
-            max(2, S(3)),
+            max(2, S(2.6)),
             Qt.PenStyle.SolidLine,
             Qt.PenCapStyle.RoundCap,
+            Qt.PenJoinStyle.RoundJoin,
         )
 
         painter.setPen(pen)
         painter.setBrush(Qt.BrushStyle.NoBrush)
 
-        painter.drawEllipse(
-            center,
-            radius * 0.62,
-            radius * 0.62,
-        )
-
-        for k in range(8):
-            angle = k * math.tau / 8
-
-            painter.drawLine(
-                QPointF(
-                    center.x() + math.cos(angle) * radius * 0.95,
-                    center.y() + math.sin(angle) * radius * 0.95,
-                ),
-                QPointF(
-                    center.x() + math.cos(angle) * radius * 1.3,
-                    center.y() + math.sin(angle) * radius * 1.3,
-                ),
-            )
+        painter.drawPath(path)
+        painter.drawEllipse(center, outer * 0.36, outer * 0.36)
 
     def _icon_power(self, painter, rect, fg):
         center = rect.center()
@@ -594,28 +556,4 @@ class NavBar(QWidget):
         painter.drawLine(
             QPointF(center.x(), center.y() - radius * 1.15),
             QPointF(center.x(), center.y() - radius * 0.1),
-        )
-
-    def _avatar(self, painter, rect, focus):
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(theme.ACCENT)
-
-        inner = rect.adjusted(5, 5, -5, -5)
-        painter.drawEllipse(inner)
-
-        if focus:
-            painter.setPen(
-                QPen(QColor(255, 255, 255), max(2, S(3)))
-            )
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawEllipse(
-                rect.adjusted(1, 1, -1, -1)
-            )
-
-        painter.setPen(QColor(255, 255, 255))
-        painter.setFont(font(22, QFont.Weight.Bold))
-        painter.drawText(
-            inner,
-            int(Qt.AlignmentFlag.AlignCenter),
-            "L",
         )

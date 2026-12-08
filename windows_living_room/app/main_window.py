@@ -20,12 +20,11 @@ from .movies.tmdb import TmdbClient
 from .intro import LogoClosing
 from .navbar import (
     POWER,
-    PROFILE,
-    SEARCH,
     SETTINGS,
     TABS,
     NavBar,
 )
+from .settings import SettingsOverlay
 from .theme import S, font
 
 
@@ -95,21 +94,21 @@ class MainWindow(QMainWindow):
         # Pages (order must match TABS in navbar.py)
         self.home = HomeScreen(client=self.tmdb)
         self.home.activated.connect(self._on_activated)
-        
+
         self.music = MusicPage(self.player)
-        
+
         self.library = LibraryPage(self.music)
-        
+
         self.library.video_chosen.connect(self._play_video)
-        
+
         self.library.album_chosen.connect(self._play_album)
-        
+
         self.pages = [
             self.home,
             self.music,
             self.library,
         ]
-        
+
         for page in self.pages:
             self.stack.addWidget(page)
 
@@ -142,6 +141,9 @@ class MainWindow(QMainWindow):
         self._toast_timer.setSingleShot(True)
         self._toast_timer.setInterval(2200)
         self._toast_timer.timeout.connect(self.toast.hide)
+
+        # Settings overlay (lives in settings.py; opened from the gear icon)
+        self.settings = SettingsOverlay(self)
 
         self.nav_focused = False
         self.web = None
@@ -240,14 +242,8 @@ class MainWindow(QMainWindow):
         if 1 <= index <= len(TABS):
             self._select_tab(index - 1)
 
-        elif index == SEARCH:
-            self.show_toast("Search — coming soon")
-
         elif index == SETTINGS:
-            self.show_toast("Settings — coming soon")
-
-        elif index == PROFILE:
-            self.show_toast("Profile — coming soon")
+            self.settings.open()
 
         elif index == POWER:
             self.quit_app()
@@ -425,20 +421,9 @@ class MainWindow(QMainWindow):
                 if self.nav.index == POWER:
                     self.quit_app()
 
-                elif self.nav.index in (
-                    SEARCH,
-                    SETTINGS,
-                    PROFILE,
-                ):
-                    names = {
-                        SEARCH: "Search",
-                        SETTINGS: "Settings",
-                        PROFILE: "Profile",
-                    }
+                elif self.nav.index == SETTINGS:
+                    self.settings.open()
 
-                    self.show_toast(
-                        f"{names[self.nav.index]} — coming soon"
-                    )
                 else:
                     self._focus_page()
 

@@ -1,4 +1,3 @@
-
 """Embedded web apps with a dedicated LG webOS 26-style YouTube profile.
 
 The YouTube profile presents LG's documented webOS 26 browser identity and
@@ -23,7 +22,7 @@ from PySide6.QtWebEngineCore import (
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
-from . import config
+from . import config, userscripts
 from .appicons import icons
 from .intro import Curtain
 
@@ -513,6 +512,10 @@ class WebApp(QWidget):
             user_agent = user_agent or DESKTOP_USER_AGENT
 
         self.profile.setHttpUserAgent(user_agent)
+
+        if self.youtube:
+            # Tampermonkey-style scripts from ~/.windows_living_room/userscripts
+            userscripts.install(self.profile)
 
         if self.youtube:
             # webOS profile uses a normal English TV locale. This affects the
