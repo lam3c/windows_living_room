@@ -1,11 +1,13 @@
+
 """Gamepad to application keyboard bridge.
 
 Supports Xbox, PlayStation and generic controllers through pygame-ce.
-Controller input is routed to MainWindow so the active page handles it.
 
-    A / Cross      Select
-    B / Circle     Back (Escape key; inside YouTube this is YouTube's own Back)
-    Select, Start  Go home (closes the web app and returns to the launcher)
+    A / Cross       Select
+    B / Circle      Back
+    X / Square      Delete
+    Y / Triangle    Shift
+    Select / Start  Go home
 """
 
 import os
@@ -22,14 +24,15 @@ from PySide6.QtWidgets import QApplication
 
 K = Qt.Key
 
+# Standard Xbox / PlayStation button order in pygame.
 BUTTON_MAP = {
     0: K.Key_Return,   # A / Cross: Select
     1: K.Key_Escape,   # B / Circle: Back
+    2: K.Key_Delete,   # X / Square: Delete
+    3: K.Key_Shift,    # Y / Triangle: Shift
 }
 
 # Select / Share (6) and Start / Options (7): go home.
-# If your controller numbers them differently, watch the console: unmapped
-# button presses are printed as "Gamepad button: N".
 HOME_BUTTONS = (6, 7)
 
 STICK_THRESHOLD = 0.6
@@ -70,7 +73,6 @@ class GamepadBridge(QObject):
             print(f"Controller initialization failed: {error}")
             return
 
-        # Timer belongs to the GamepadBridge QObject.
         self._timer = QTimer(self)
         self._timer.setInterval(POLL_INTERVAL)
         self._timer.timeout.connect(self._poll)
@@ -195,16 +197,12 @@ class GamepadBridge(QObject):
                 elif event.type == pg.JOYDEVICEREMOVED:
                     self._sticks.clear()
 
-                    remaining = []
-
-                    for joystick in self._joys:
-                        if (
-                            joystick.get_instance_id()
-                            != event.instance_id
-                        ):
-                            remaining.append(joystick)
-
-                    self._joys = remaining
+                    self._joys = [
+                        joystick
+                        for joystick in self._joys
+                        if joystick.get_instance_id()
+                        != event.instance_id
+                    ]
 
                     print("Controller disconnected")
 

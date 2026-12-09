@@ -1,3 +1,4 @@
+
 """Main window: page navigation, mouse input and embedded web apps."""
 
 from PySide6.QtCore import QEvent, QTimer, Qt
@@ -26,7 +27,9 @@ from .navbar import (
 )
 from .settings import SettingsOverlay
 from .ambient import AmbientOverlay
+from .keyboard import VirtualKeyboard
 from .theme import S, font
+from .browser import BrowserPage
 
 
 K = Qt.Key
@@ -43,7 +46,9 @@ class Placeholder(QWidget):
         label = QLabel(f"{name}\nComing next")
         label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         label.setFont(font(40, QFont.Weight.DemiBold))
-        label.setStyleSheet(f"color:{theme.MUTED.name()}")
+        label.setStyleSheet(
+            f"color:{theme.MUTED.name()}"
+        )
 
         layout.addWidget(label)
 
@@ -59,8 +64,6 @@ class Placeholder(QWidget):
 
 class MainWindow(QMainWindow):
 
-    # Home-screen tile title (lower case) -> (profile name, website).
-    # Each site keeps its own saved login in its own profile folder.
     WEB_APPS = {
         "youtube": ("youtube", "https://www.youtube.com/tv"),
         "netflix": ("netflix", "https://www.netflix.com/browse"),
@@ -73,17 +76,22 @@ class MainWindow(QMainWindow):
         "stremio": ("stremio", "https://web.stremio.com"),
         "plex": ("plex", "https://app.plex.tv"),
     }
-
+    
+    def closeEvent(self, event):
+        if hasattr(self, "browser"):
+            self.browser.shutdown()
+            
+        super().closeEvent(event)
+        
     def __init__(self):
         super().__init__()
 
         self.setWindowTitle("Windows Living Room")
 
-        # State used by _can_idle(), set before the ambient overlay exists.
         self.nav_focused = False
         self.web = None
         self._closing = False
-        self.input_locked = False   # True while the opening animation plays
+        self.input_locked = False
 
         root = QWidget()
         layout = QVBoxLayout(root)
@@ -94,38 +102,42 @@ class MainWindow(QMainWindow):
 
         self.setCentralWidget(root)
 
-        # Shared services
+        # Shared services.
         self.tmdb = TmdbClient(self)
         self.player = MediaPlayer(self)
 
-        # Pages (order must match TABS in navbar.py)
+        # Pages.
         self.home = HomeScreen(client=self.tmdb)
         self.home.activated.connect(self._on_activated)
 
         self.music = MusicPage(self.player)
 
         self.library = LibraryPage(self.music)
-
+        
         self.library.video_chosen.connect(self._play_video)
-
+        
         self.library.album_chosen.connect(self._play_album)
-
+        
+        self.browser = BrowserPage(self.stack)
+        
         self.pages = [
             self.home,
             self.music,
             self.library,
+            self.browser,
         ]
 
         for page in self.pages:
             self.stack.addWidget(page)
 
-        # Videos use their own player, so your music is not replaced.
+        # Videos use their own player.
         self.video = VideoScreen(MediaPlayer(self))
         self.video.closed.connect(self._close_video)
         self.stack.addWidget(self.video)
+
         self._resume_music = False
 
-        # Navigation bar
+        # Navigation bar.
         self.nav = NavBar(root)
         self.nav.activated.connect(self._on_nav_activated)
 
@@ -133,7 +145,7 @@ class MainWindow(QMainWindow):
             lambda value: self.nav.set_bg(value / S(260))
         )
 
-        # Toast notifications
+        # Toast notifications.
         self.toast = QLabel(self)
         self.toast.setFont(font(22))
         self.toast.setStyleSheet(
@@ -149,17 +161,24 @@ class MainWindow(QMainWindow):
         self._toast_timer.setInterval(2200)
         self._toast_timer.timeout.connect(self.toast.hide)
 
-        # Settings overlay (lives in settings.py; opened from the gear icon)
+        # Settings and ambient overlays.
         self.settings = SettingsOverlay(self)
+        self.ambient = AmbientOverlay(
+            self,
+            can_show=self._can_idle,
+        )
 
-        self.ambient = AmbientOverlay(self, can_show=self._can_idle)
+        # Virtual keyboard.
+        self.keyboard = VirtualKeyboard(self)
 
         self._focus_page()
 
         # Application-wide keyboard handling.
         app = QApplication.instance()
+
         if app is not None:
             app.installEventFilter(self)
+            app.focusChanged.connect(self._on_focus_changed)
 
     # ---------------------------------------------------------
     # Current page
@@ -178,6 +197,7 @@ class MainWindow(QMainWindow):
             or self.web is not None
             or self.video.active
             or self.settings.isVisible()
+            or self.keyboard.isVisible()
         )
 
     # ---------------------------------------------------------
@@ -201,6 +221,9 @@ class MainWindow(QMainWindow):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._place_nav()
+
+        if hasattr(self, "keyboard") and self.keyboard.isVisible():
+            self.keyboard._place()
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -237,6 +260,9 @@ class MainWindow(QMainWindow):
         if not 0 <= tab_index < len(self.pages):
             return
 
+        if self.keyboard.isVisible():
+            self.keyboard.close_keyboard()
+
         self.page.focus_out()
 
         self.nav.selected = tab_index
@@ -250,6 +276,75 @@ class MainWindow(QMainWindow):
         self.page.focus_in()
 
     # ---------------------------------------------------------
+    # Virtual keyboard
+
+    def _on_focus_changed(self, old, new):
+        """Open the virtual keyboard when Music search receives focus."""
+
+        if self._closing or self.input_locked:
+            return
+
+        if self.web is not None or self.settings.isVisible():
+            return
+
+        if new is self.music.search:
+            QTimer.singleShot(
+                0,
+                self._open_music_keyboard_if_focused,
+            )
+            return
+
+        if (
+            self.keyboard.isVisible()
+            and self.keyboard.auto
+            and new is not self.music.search
+        ):
+            self.keyboard.close_keyboard()
+
+    def _open_music_keyboard_if_focused(self):
+        if self._closing or self.input_locked:
+            return
+
+        if self.nav.selected != 1:
+            return
+
+        if not self.music.search.hasFocus():
+            return
+
+        if self.keyboard.isVisible():
+            return
+
+        self.show_keyboard(
+            self.music.search,
+            title="Search music",
+        )
+
+    def show_keyboard(self, target=None, title="Enter text"):
+        """Open the virtual keyboard for a Qt text input."""
+
+        if self._closing or self.input_locked:
+            return
+
+        if target is None:
+            target = self.music.search
+
+        if target is None:
+            return
+
+        if self.keyboard.isVisible():
+            return
+
+        self.keyboard.open(
+            title=title,
+            text=target.text(),
+            placeholder=target.placeholderText(),
+            on_change=target.setText,
+            on_done=target.setText,
+            restore=target.setFocus,
+            auto=True,
+        )
+
+    # ---------------------------------------------------------
     # Mouse navigation
 
     def _on_nav_activated(self, index: int):
@@ -259,6 +354,9 @@ class MainWindow(QMainWindow):
             self._select_tab(index - 1)
 
         elif index == SETTINGS:
+            if self.keyboard.isVisible():
+                self.keyboard.close_keyboard()
+
             self.settings.open()
 
         elif index == POWER:
@@ -269,17 +367,18 @@ class MainWindow(QMainWindow):
 
     def quit_app(self):
         """Power button: play the closing animation, then exit."""
+
         if self._closing:
             return
 
         self._closing = True
 
+        if self.keyboard.isVisible():
+            self.keyboard.close_keyboard()
+
         self.player.pause()
         self.toast.hide()
 
-        # Closing: the screen swipes closed over the app, then the logo
-        # animation plays backwards (name and logo slide into the line, which
-        # then disappears), and only then does the app quit.
         self._logo_out = LogoClosing(self)
         self._logo_out.done.connect(QApplication.quit)
 
@@ -287,18 +386,15 @@ class MainWindow(QMainWindow):
     # Startup
 
     def is_ready(self) -> bool:
-        """True once the app has loaded what the first screen needs.
+        """True once the app has loaded what the first screen needs."""
 
-        The opening animation waits on its logo until this is True, then the
-        screen swipes open.
-        """
         home = self.home
 
         if not home.client.configured():
-            return True            # nothing to wait for (the home screen explains why)
+            return True
 
         if home._pending > 0:
-            return False           # movie rows are still loading
+            return False
 
         return bool(home._category_rows or home._errors)
 
@@ -306,13 +402,13 @@ class MainWindow(QMainWindow):
     # Going home
 
     def go_home(self):
-        """Select/Start on the controller, Esc on the keyboard.
+        """Return to the launcher without changing fullscreen."""
 
-        From a web app (YouTube, Netflix, ...) this closes it and returns to
-        where you came from. From a video it closes the video. Anywhere else
-        it jumps to the Home tab. It never changes fullscreen.
-        """
         if self._closing or self.input_locked:
+            return
+
+        if self.keyboard.isVisible():
+            self.keyboard.close_keyboard()
             return
 
         if self.web is not None:
@@ -341,8 +437,9 @@ class MainWindow(QMainWindow):
     def eventFilter(self, watched, event):
         """Handle global shortcuts without blocking normal Qt events."""
 
-        # While the opening or closing animation plays, ignore the keyboard and controller.
-        if (self._closing or self.input_locked) and event.type() in (
+        if (
+            self._closing or self.input_locked
+        ) and event.type() in (
             QEvent.Type.KeyPress,
             QEvent.Type.KeyRelease,
         ):
@@ -358,10 +455,11 @@ class MainWindow(QMainWindow):
                 self.toggle_fullscreen()
                 return True
 
-            # Only a real keyboard press is "spontaneous". The controller sends
-            # synthetic keys, so its B button (Escape) passes through untouched
-            # and acts as Back inside YouTube instead of leaving fullscreen.
+            # Only a real physical Escape exits fullscreen or closes a web app.
             if key == K.Key_Escape and event.spontaneous():
+
+                if self.keyboard.isVisible():
+                    return False
 
                 if self.web is not None:
                     self.go_home()
@@ -373,19 +471,24 @@ class MainWindow(QMainWindow):
                     self.activateWindow()
                     return True
 
-        # Essential: every unhandled event must return False.
         return False
 
     # ---------------------------------------------------------
     # Local video and music from the Library
 
     def _play_video(self, path):
+        if self.keyboard.isVisible():
+            self.keyboard.close_keyboard()
+
         self._resume_music = self.player.is_playing()
         self.player.pause()
+
         self.page.focus_out()
         self.nav.hide()
+
         self.stack.setCurrentWidget(self.video)
         self.setFocus()
+
         self.video.player.set_volume(self.player.volume())
         self.video.start(path)
 
@@ -393,20 +496,28 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentIndex(self.nav.selected)
         self.nav.show()
         self.setFocus()
+
         self._focus_page()
+
         if self._resume_music:
             self.player.resume()
 
     def _play_album(self, songs):
         self.music.queue.set_tracks(songs, 0)
         self.music._start(self.music.queue.current)
-        self.show_toast(f"Playing: {songs[0].title}")
+
+        self.show_toast(
+            f"Playing: {songs[0].title}"
+        )
 
     # ---------------------------------------------------------
     # Keyboard navigation
 
     def keyPressEvent(self, event):
         key = event.key()
+
+        if self.keyboard.isVisible():
+            return
 
         if self.video.active:
             self.video.handle_key(key)
@@ -448,7 +559,6 @@ class MainWindow(QMainWindow):
 
             return
 
-        # Let the active page handle its own navigation.
         if self.page.handle_key(key):
             return
 
@@ -469,6 +579,9 @@ class MainWindow(QMainWindow):
         if self.web is not None:
             return
 
+        if self.keyboard.isVisible():
+            self.keyboard.close_keyboard()
+
         try:
             from .webview import WebApp
 
@@ -482,8 +595,6 @@ class MainWindow(QMainWindow):
         try:
             self.page.focus_out()
 
-            # No user agent passed: YouTube picks its own TV identity,
-            # every other site gets a normal desktop browser identity.
             self.web = WebApp(
                 key,
                 url,
@@ -540,6 +651,7 @@ class MainWindow(QMainWindow):
 
     def _on_activated(self, item):
         app_key = item.title.casefold()
+
         if item.kind == "app" and app_key == "ambient":
             self.ambient.open()
             return
@@ -553,10 +665,14 @@ class MainWindow(QMainWindow):
             return
 
         if item.kind == "app":
-            self.show_toast(f"{item.title} — not linked yet")
+            self.show_toast(
+                f"{item.title} — not linked yet"
+            )
             return
 
-        self.show_toast(f"Playing: {item.title}")
+        self.show_toast(
+            f"Playing: {item.title}"
+        )
 
     def _on_movie_activated(self, movie):
         self.show_toast(

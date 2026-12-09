@@ -1,24 +1,5 @@
-"""On-screen keyboard: a TV-style overlay for typing with the controller, remote or mouse.
 
-Self-contained, like settings.py. It floats at the bottom of the window (the app
-underneath stays visible and keeps its keyboard focus), listens for its own keys
-while open (so nothing underneath sees them) and removes itself when closed.
-
-Controls
-  Arrows / D-pad   move between keys
-  Enter / A        type the highlighted key
-  X                delete a character
-  Y                shift (press twice for caps lock)
-  Esc / B          close
-  A real keyboard also works while it is open: type, Backspace, Enter = Done.
-
-Three ways to use it (all through MainWindow.show_keyboard):
-
-  * text mode    - edits a string and hands it back (on_change while typing, on_done
-                   when the user presses Done).
-  * direct mode  - send_to=callable returning a widget; every key is sent straight to
-                   that widget. Used for web apps, where Qt cannot read the page's field.
-"""
+"""TV-style virtual keyboard for controller, remote and mouse input."""
 
 from PySide6.QtCore import QEvent, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QKeyEvent, QPainter
@@ -32,10 +13,8 @@ K = Qt.Key
 
 LOWER, UPPER, SYMBOLS = 0, 1, 2
 
-# A row is 11.6 "units" wide, so every row lines up with the one above it.
 ROW_UNITS = 11.6
 
-# Keys that repeat while held.
 REPEATABLE = (
     K.Key_Left,
     K.Key_Right,
@@ -51,20 +30,25 @@ class Key:
 
     def __init__(self, label, kind="char", value=None, weight=1.0):
         self.label = label
-        self.kind = kind        # char | back | clear | shift | sym | done | space | paste | left | right | show
+        self.kind = kind
         self.value = label if value is None else value
         self.weight = weight
 
 
 def _chars(text, upper=False):
     return [
-        Key(c.upper() if upper else c, "char", c.upper() if upper else c)
+        Key(
+            c.upper() if upper else c,
+            "char",
+            c.upper() if upper else c,
+        )
         for c in text
     ]
 
 
 def build_rows(layer: int, secret: bool, revealed: bool):
     upper = layer == UPPER
+
     back = Key("⌫", "back", weight=1.6)
     clear = Key("Clear", "clear", weight=1.6)
     done = Key("Done", "done", weight=1.6)
@@ -78,7 +62,9 @@ def build_rows(layer: int, secret: bool, revealed: bool):
     else:
         row2 = _chars("qwertyuiop", upper) + [clear]
         row3 = _chars("asdfghjkl'", upper) + [done]
-        row4 = [Key("⇧", "shift", weight=1.6)] + _chars("zxcvbnm,.?", upper)
+        row4 = [
+            Key("⇧", "shift", weight=1.6)
+        ] + _chars("zxcvbnm,.?", upper)
 
     last = (
         Key("Hide" if revealed else "Show", "show")
@@ -112,7 +98,7 @@ class VirtualKeyboard(QWidget):
         self.secret = False
 
         self._symbols = False
-        self._shift = 0            # 0 off, 1 next letter, 2 caps lock
+        self._shift = 0
         self._reveal = False
 
         self._on_change = None
@@ -120,8 +106,10 @@ class VirtualKeyboard(QWidget):
         self._on_cancel = None
         self._send_to = None
         self._restore = None
+
         self._sending = False
-        self.auto = False          # True when it opened itself for a text field
+        self._captured_keys = set()
+        self.auto = False
 
         self._blink = True
         self._flash = None
@@ -134,7 +122,6 @@ class VirtualKeyboard(QWidget):
         self._blink_timer.timeout.connect(self._tick)
 
         self.setMouseTracking(True)
-        # Never take focus: the field being typed into keeps it.
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setCursor(Qt.CursorShape.ArrowCursor)
         self.hide()
@@ -182,6 +169,7 @@ class VirtualKeyboard(QWidget):
         self._reveal = False
         self._blink = True
         self._flash = None
+        self._captured_keys.clear()
 
         self._rebuild()
         self._focus = (1, 0)
@@ -191,23 +179,32 @@ class VirtualKeyboard(QWidget):
         self.show()
 
         self._blink_timer.start()
-        QApplication.instance().installEventFilter(self)
+
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
 
     def close_keyboard(self, cancel=False):
         if not self.isVisible():
             return
 
-        QApplication.instance().removeEventFilter(self)
+        app = QApplication.instance()
+        if app is not None:
+            app.removeEventFilter(self)
+
         self._blink_timer.stop()
         self.hide()
 
         restore, self._restore = self._restore, None
         on_cancel = self._on_cancel if cancel else None
 
-        self._on_change = self._on_done = self._on_cancel = None
+        self._on_change = None
+        self._on_done = None
+        self._on_cancel = None
         self._send_to = None
 
         self.auto = False
+        self._captured_keys.clear()
 
         if restore is not None:
             restore()
@@ -216,7 +213,6 @@ class VirtualKeyboard(QWidget):
             on_cancel()
 
     def _finish(self):
-        """Done / Enter."""
         on_done = self._on_done
         text = self.text
         direct = self._send_to
@@ -224,7 +220,6 @@ class VirtualKeyboard(QWidget):
         self.close_keyboard()
 
         if direct is not None:
-            # Keyboard is gone, so the Enter reaches the page like a normal key press.
             self._send_key_to(direct, K.Key_Return)
 
         elif on_done is not None:
@@ -236,10 +231,15 @@ class VirtualKeyboard(QWidget):
     def _layer(self) -> int:
         if self._symbols:
             return SYMBOLS
+
         return UPPER if self._shift else LOWER
 
     def _rebuild(self):
-        self.rows = build_rows(self._layer(), self.secret, self._reveal)
+        self.rows = build_rows(
+            self._layer(),
+            self.secret,
+            self._reveal,
+        )
 
         r, c = self._focus
         r = min(r, len(self.rows) - 1)
@@ -251,20 +251,33 @@ class VirtualKeyboard(QWidget):
         title_h, prev_h, mid = S(44), S(88), S(20)
 
         pw = min(self._window.width() - S(120), S(1400))
-        ph = pad * 2 + title_h + prev_h + mid + 5 * kh + 4 * gap
+        ph = (
+            pad * 2
+            + title_h
+            + prev_h
+            + mid
+            + 5 * kh
+            + 4 * gap
+        )
 
         return pw, ph
 
     def _place(self):
-        """Float at the bottom centre of the window, just big enough for the panel."""
         pw, ph = self._panel_size()
-        m = S(24)                       # room for the shadow
+        margin = S(24)
 
-        w, h = int(pw + 2 * m), int(ph + 2 * m)
-        x = (self._window.width() - w) // 2
-        y = self._window.height() - h - S(12)
+        width = int(pw + 2 * margin)
+        height = int(ph + 2 * margin)
 
-        self.setGeometry(x, max(0, y), w, h)
+        x = (self._window.width() - width) // 2
+        y = self._window.height() - height - S(12)
+
+        self.setGeometry(
+            x,
+            max(0, y),
+            width,
+            height,
+        )
 
     def _frame(self):
         pad, gap, kh = S(32), S(10), S(84)
@@ -274,25 +287,49 @@ class VirtualKeyboard(QWidget):
         px = py = S(24)
 
         panel = QRectF(px, py, pw, ph)
-        ix, iw = px + pad, pw - 2 * pad
 
-        title = QRectF(ix, py + pad, iw, title_h)
-        preview = QRectF(ix, title.bottom(), iw, prev_h)
+        ix = px + pad
+        iw = pw - 2 * pad
+
+        title = QRectF(
+            ix,
+            py + pad,
+            iw,
+            title_h,
+        )
+
+        preview = QRectF(
+            ix,
+            title.bottom(),
+            iw,
+            prev_h,
+        )
+
         top = preview.bottom() + mid
 
-        # Every row totals ROW_UNITS columns, so each key is
-        # unit * weight wide plus the gaps it spans.
-        unit = (iw - gap * (ROW_UNITS - 1)) / ROW_UNITS
+        unit = (
+            iw - gap * (ROW_UNITS - 1)
+        ) / ROW_UNITS
 
         rects = []
+
         for r, row in enumerate(self.rows):
             y = top + r * (kh + gap)
             x = ix
             line = []
+
             for key in row:
-                w = unit * key.weight + gap * (key.weight - 1)
-                line.append(QRectF(x, y, w, kh))
-                x += w + gap
+                width = (
+                    unit * key.weight
+                    + gap * (key.weight - 1)
+                )
+
+                line.append(
+                    QRectF(x, y, width, kh)
+                )
+
+                x += width + gap
+
             rects.append(line)
 
         return panel, title, preview, rects
@@ -312,18 +349,25 @@ class VirtualKeyboard(QWidget):
         if self._on_change is not None and not self.direct:
             self._on_change(self.text)
 
-    def _insert(self, s: str):
-        if not s:
+    def _insert(self, value: str):
+        if not value:
             return
 
         if self.direct:
-            for ch in s:
-                self._send_char(ch)
-            self.text += s
+            for char in value:
+                self._send_char(char)
+
+            self.text += value
             self.cursor = len(self.text)
+
         else:
-            self.text = self.text[: self.cursor] + s + self.text[self.cursor:]
-            self.cursor += len(s)
+            self.text = (
+                self.text[:self.cursor]
+                + value
+                + self.text[self.cursor:]
+            )
+
+            self.cursor += len(value)
 
         self._bump()
         self._notify()
@@ -334,12 +378,20 @@ class VirtualKeyboard(QWidget):
             return
 
         if self.direct:
-            self._send_key_to(self._send_to, K.Key_Backspace)
+            self._send_key_to(
+                self._send_to,
+                K.Key_Backspace,
+            )
+
             self.text = self.text[:-1]
             self.cursor = len(self.text)
 
         elif self.cursor > 0:
-            self.text = self.text[: self.cursor - 1] + self.text[self.cursor:]
+            self.text = (
+                self.text[:self.cursor - 1]
+                + self.text[self.cursor:]
+            )
+
             self.cursor -= 1
 
         self._bump()
@@ -348,9 +400,17 @@ class VirtualKeyboard(QWidget):
 
     def _delete_forward(self):
         if self.direct:
-            self._send_key_to(self._send_to, K.Key_Delete)
+            self._send_key_to(
+                self._send_to,
+                K.Key_Delete,
+            )
+
         elif self.cursor < len(self.text):
-            self.text = self.text[: self.cursor] + self.text[self.cursor + 1:]
+            self.text = (
+                self.text[:self.cursor]
+                + self.text[self.cursor + 1:]
+            )
+
             self._notify()
 
         self._bump()
@@ -359,28 +419,47 @@ class VirtualKeyboard(QWidget):
     def _clear(self):
         if self.direct:
             self._send_key_to(
-                self._send_to, K.Key_A, Qt.KeyboardModifier.ControlModifier
+                self._send_to,
+                K.Key_A,
+                Qt.KeyboardModifier.ControlModifier,
             )
-            self._send_key_to(self._send_to, K.Key_Backspace)
+
+            self._send_key_to(
+                self._send_to,
+                K.Key_Backspace,
+            )
 
         self.text = ""
         self.cursor = 0
+
         self._bump()
         self._notify()
         self.update()
 
     def _paste(self):
-        clip = QApplication.clipboard().text() or ""
+        app = QApplication.instance()
+
+        if app is None:
+            return
+
+        clip = app.clipboard().text() or ""
         clip = " ".join(clip.split())
 
         self._insert(clip)
 
     def _move_cursor(self, delta: int):
         if self.direct:
-            self._send_key_to(self._send_to, K.Key_Left if delta < 0 else K.Key_Right)
+            self._send_key_to(
+                self._send_to,
+                K.Key_Left if delta < 0 else K.Key_Right,
+            )
             return
 
-        self.cursor = max(0, min(len(self.text), self.cursor + delta))
+        self.cursor = max(
+            0,
+            min(len(self.text), self.cursor + delta),
+        )
+
         self._bump()
         self.update()
 
@@ -390,53 +469,85 @@ class VirtualKeyboard(QWidget):
 
         self._symbols = False
         self._shift = (self._shift + 1) % 3
+
         self._rebuild()
         self.update()
 
     def _toggle_symbols(self):
         self._symbols = not self._symbols
         self._shift = 0
+
         self._rebuild()
         self.update()
 
     # ---------------------------------------------------------
-    # Sending keys to another widget (direct mode)
+    # Sending keys to another widget
 
-    def _send_key_to(self, target, key, modifiers=Qt.KeyboardModifier.NoModifier, text=""):
+    def _send_key_to(
+        self,
+        target,
+        key,
+        modifiers=Qt.KeyboardModifier.NoModifier,
+        text="",
+    ):
         widget = target() if callable(target) else target
 
         if widget is None:
             return
 
         self._sending = True
+
         try:
             QApplication.sendEvent(
-                widget, QKeyEvent(QEvent.Type.KeyPress, key, modifiers, text)
+                widget,
+                QKeyEvent(
+                    QEvent.Type.KeyPress,
+                    key,
+                    modifiers,
+                    text,
+                ),
             )
+
             QApplication.sendEvent(
-                widget, QKeyEvent(QEvent.Type.KeyRelease, key, modifiers, text)
+                widget,
+                QKeyEvent(
+                    QEvent.Type.KeyRelease,
+                    key,
+                    modifiers,
+                    text,
+                ),
             )
+
         finally:
             self._sending = False
 
-    def _send_char(self, ch: str):
-        # For plain ASCII the Qt key code is the upper-case character code.
-        key = ord(ch.upper()) if ch.isascii() and ch.isprintable() else 0
-        mods = (
+    def _send_char(self, char: str):
+        key = (
+            ord(char.upper())
+            if char.isascii() and char.isprintable()
+            else 0
+        )
+
+        modifiers = (
             Qt.KeyboardModifier.ShiftModifier
-            if ch.isalpha() and ch.isupper()
+            if char.isalpha() and char.isupper()
             else Qt.KeyboardModifier.NoModifier
         )
 
-        self._send_key_to(self._send_to, key, mods, ch)
+        self._send_key_to(
+            self._send_to,
+            key,
+            modifiers,
+            char,
+        )
 
     # ---------------------------------------------------------
     # Pressing keys
 
-    def _press(self, r: int, c: int):
-        key = self.rows[r][c]
+    def _press(self, row_index: int, column_index: int):
+        key = self.rows[row_index][column_index]
 
-        self._flash = (r, c)
+        self._flash = (row_index, column_index)
         QTimer.singleShot(110, self._clear_flash)
 
         kind = key.kind
@@ -493,57 +604,140 @@ class VirtualKeyboard(QWidget):
     # Navigation
 
     def _move(self, dx: int, dy: int):
-        r, c = self._focus
-        row = self.rows[r]
+        row_index, column_index = self._focus
+        row = self.rows[row_index]
 
         if dx:
-            c = (c + dx) % len(row)
+            column_index = (
+                column_index + dx
+            ) % len(row)
 
         if dy:
-            nr = max(0, min(len(self.rows) - 1, r + dy))
+            next_row = max(
+                0,
+                min(len(self.rows) - 1, row_index + dy),
+            )
 
-            if nr != r:
+            if next_row != row_index:
                 rects = self._frame()[3]
-                cx = rects[r][c].center().x()
 
-                c = min(
-                    range(len(rects[nr])),
-                    key=lambda i: abs(rects[nr][i].center().x() - cx),
+                center_x = rects[row_index][column_index].center().x()
+
+                column_index = min(
+                    range(len(rects[next_row])),
+                    key=lambda index: abs(
+                        rects[next_row][index].center().x()
+                        - center_x
+                    ),
                 )
-                r = nr
 
-        self._focus = (r, c)
+                row_index = next_row
+
+        self._focus = (
+            row_index,
+            column_index,
+        )
+
         self.update()
 
     # ---------------------------------------------------------
-    # Input
+    # Input filtering
 
     def eventFilter(self, watched, event):
         kind = event.type()
 
-        if kind == QEvent.Type.Resize and watched is self._window:
+        if (
+            kind == QEvent.Type.Resize
+            and watched is self._window
+        ):
             self._place()
             return False
 
-        if kind not in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
+        if kind not in (
+            QEvent.Type.KeyPress,
+            QEvent.Type.KeyRelease,
+        ):
             return False
 
-        # Keys this keyboard sends to the page itself must get through.
         if self._sending:
             return False
 
         key = event.key()
 
+        # Let the application's global fullscreen shortcut work.
         if key == K.Key_F11:
             return False
 
+        # A physical Shift key is a modifier for the real keyboard.
+        # Only the controller's synthetic Shift activates the on-screen
+        # keyboard's shift layer.
+        if key == K.Key_Shift and event.spontaneous():
+            return False
+
         if kind == QEvent.Type.KeyRelease:
-            return True
+            if event.isAutoRepeat():
+                return key in self._captured_keys
+
+            if key in self._captured_keys:
+                self._captured_keys.discard(key)
+                return True
+
+            return False
 
         if event.isAutoRepeat() and key not in REPEATABLE:
-            return True
+            return key in self._captured_keys
 
+        modifiers = event.modifiers()
+
+        ctrl = bool(
+            modifiers & Qt.KeyboardModifier.ControlModifier
+        )
+
+        alt = bool(
+            modifiers & Qt.KeyboardModifier.AltModifier
+        )
+
+        meta = bool(
+            modifiers & Qt.KeyboardModifier.MetaModifier
+        )
+
+        handled_keys = {
+            K.Key_Escape,
+            K.Key_Left,
+            K.Key_Right,
+            K.Key_Up,
+            K.Key_Down,
+            K.Key_Return,
+            K.Key_Enter,
+            K.Key_Backspace,
+            K.Key_Delete,
+            K.Key_Home,
+            K.Key_End,
+            K.Key_Space,
+            K.Key_Shift,
+        }
+
+        printable = (
+            event.spontaneous()
+            and not ctrl
+            and not alt
+            and not meta
+            and bool(event.text())
+            and event.text().isprintable()
+        )
+
+        paste = ctrl and key == K.Key_V
+
+        if (
+            key not in handled_keys
+            and not printable
+            and not paste
+        ):
+            return False
+
+        self._captured_keys.add(key)
         self._handle_key(event)
+
         return True
 
     def keyPressEvent(self, event):
@@ -553,10 +747,12 @@ class VirtualKeyboard(QWidget):
         key = event.key()
         text = event.text()
 
-        # The controller sends synthetic keys; only a real keyboard is "spontaneous".
         physical = event.spontaneous()
 
-        ctrl = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
+        ctrl = bool(
+            event.modifiers()
+            & Qt.KeyboardModifier.ControlModifier
+        )
 
         if key == K.Key_Escape:
             self.close_keyboard(cancel=True)
@@ -578,6 +774,10 @@ class VirtualKeyboard(QWidget):
                 self._finish()
             else:
                 self._press_focused()
+
+        elif key == K.Key_Shift:
+            if not physical:
+                self.cycle_shift()
 
         elif key == K.Key_Backspace:
             self.backspace()
@@ -607,11 +807,14 @@ class VirtualKeyboard(QWidget):
         elif physical and not ctrl and text and text.isprintable():
             self._insert(text)
 
-    def _key_at(self, pos):
-        for r, line in enumerate(self._frame()[3]):
-            for c, rect in enumerate(line):
-                if rect.contains(pos):
-                    return r, c
+    # ---------------------------------------------------------
+    # Mouse
+
+    def _key_at(self, position):
+        for row_index, line in enumerate(self._frame()[3]):
+            for column_index, rect in enumerate(line):
+                if rect.contains(position):
+                    return row_index, column_index
 
         return None
 
@@ -642,97 +845,182 @@ class VirtualKeyboard(QWidget):
         return self.text
 
     def paintEvent(self, event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        painter = QPainter(self)
+
+        painter.setRenderHint(
+            QPainter.RenderHint.Antialiasing
+        )
+
+        painter.setRenderHint(
+            QPainter.RenderHint.TextAntialiasing
+        )
 
         panel, title, preview, rects = self._frame()
 
-        # Soft shadow so the panel floats over the app
-        p.setPen(Qt.PenStyle.NoPen)
-        for i in range(1, 7):
-            grow = S(4) * i
-            p.setBrush(QColor(0, 0, 0, 16))
-            p.drawRoundedRect(panel.adjusted(-grow, -grow / 2, grow, grow * 1.5), S(28) + grow, S(28) + grow)
+        # Soft shadow.
+        painter.setPen(Qt.PenStyle.NoPen)
 
-        # Panel
-        p.setPen(QColor(255, 255, 255, 28))
-        p.setBrush(QColor(theme.mix(theme.BG, theme.SURFACE, 0.55)))
-        p.drawRoundedRect(panel, S(28), S(28))
+        for index in range(1, 7):
+            grow = S(4) * index
 
-        # Title row
-        left = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
-        right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+            painter.setBrush(QColor(0, 0, 0, 16))
 
-        p.setPen(theme.ACCENT)
-        p.setFont(font(20, QFont.Weight.Bold))
-        p.drawText(title, int(left), (self.title or "Keyboard").upper())
+            painter.drawRoundedRect(
+                panel.adjusted(
+                    -grow,
+                    -grow / 2,
+                    grow,
+                    grow * 1.5,
+                ),
+                S(28) + grow,
+                S(28) + grow,
+            )
 
-        p.setPen(theme.MUTED)
-        p.setFont(font(17))
-        p.drawText(
+        # Panel.
+        painter.setPen(QColor(255, 255, 255, 28))
+
+        painter.setBrush(
+            QColor(theme.mix(theme.BG, theme.SURFACE, 0.55))
+        )
+
+        painter.drawRoundedRect(
+            panel,
+            S(28),
+            S(28),
+        )
+
+        left = (
+            Qt.AlignmentFlag.AlignLeft
+            | Qt.AlignmentFlag.AlignVCenter
+        )
+
+        right = (
+            Qt.AlignmentFlag.AlignRight
+            | Qt.AlignmentFlag.AlignVCenter
+        )
+
+        painter.setPen(theme.ACCENT)
+        painter.setFont(font(20, QFont.Weight.Bold))
+
+        painter.drawText(
+            title,
+            int(left),
+            (self.title or "Keyboard").upper(),
+        )
+
+        painter.setPen(theme.MUTED)
+        painter.setFont(font(17))
+
+        painter.drawText(
             title,
             int(right),
             "Enter / A  Type      Esc / B  Close      X  Delete      Y  Shift",
         )
 
-        self._paint_preview(p, preview)
+        self._paint_preview(painter, preview)
 
-        for r, (row, line) in enumerate(zip(self.rows, rects)):
-            for c, (key, rect) in enumerate(zip(row, line)):
-                self._paint_key(p, key, rect, (r, c) == self._focus, (r, c) == self._flash)
+        for row_index, (row, line) in enumerate(
+            zip(self.rows, rects)
+        ):
+            for column_index, (key, rect) in enumerate(
+                zip(row, line)
+            ):
+                self._paint_key(
+                    painter,
+                    key,
+                    rect,
+                    (row_index, column_index) == self._focus,
+                    (row_index, column_index) == self._flash,
+                )
 
-    def _paint_preview(self, p, rect):
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(theme.SURFACE)
-        p.drawRoundedRect(rect, S(18), S(18))
+    def _paint_preview(self, painter, rect):
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(theme.SURFACE)
 
-        f = font(30)
-        fm = QFontMetrics(f)
+        painter.drawRoundedRect(
+            rect,
+            S(18),
+            S(18),
+        )
+
+        selected_font = font(30)
+        metrics = QFontMetrics(selected_font)
 
         pad = S(28)
         inner = rect.adjusted(pad, 0, -pad, 0)
 
         shown = self._shown_text()
-        before = shown[: self.cursor]
-        before_w = fm.horizontalAdvance(before)
-        total_w = fm.horizontalAdvance(shown)
+        before = shown[:self.cursor]
 
-        # Slide the text left so the caret stays in view.
-        offset = max(0.0, before_w - inner.width() + S(6))
+        before_width = metrics.horizontalAdvance(before)
+        total_width = metrics.horizontalAdvance(shown)
 
-        p.save()
-        p.setClipRect(inner)
+        offset = max(
+            0.0,
+            before_width - inner.width() + S(6),
+        )
 
-        p.setFont(f)
+        painter.save()
+        painter.setClipRect(inner)
+        painter.setFont(selected_font)
 
         if shown:
-            p.setPen(theme.TEXT)
-            p.drawText(
-                QRectF(inner.left() - offset, inner.top(), max(total_w, inner.width()) + S(20), inner.height()),
-                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+            painter.setPen(theme.TEXT)
+
+            painter.drawText(
+                QRectF(
+                    inner.left() - offset,
+                    inner.top(),
+                    max(total_width, inner.width()) + S(20),
+                    inner.height(),
+                ),
+                int(
+                    Qt.AlignmentFlag.AlignLeft
+                    | Qt.AlignmentFlag.AlignVCenter
+                ),
                 shown,
             )
+
         elif self.placeholder or self.direct:
-            p.setPen(theme.MUTED)
-            p.drawText(
+            painter.setPen(theme.MUTED)
+
+            painter.drawText(
                 inner,
-                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                int(
+                    Qt.AlignmentFlag.AlignLeft
+                    | Qt.AlignmentFlag.AlignVCenter
+                ),
                 self.placeholder or "Typing into the page…",
             )
 
         if self._blink:
-            x = inner.left() + before_w - offset
-            h = S(44)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(theme.ACCENT)
-            p.drawRoundedRect(
-                QRectF(x, rect.center().y() - h / 2, S(3), h), S(1.5), S(1.5)
+            x = inner.left() + before_width - offset
+            height = S(44)
+
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(theme.ACCENT)
+
+            painter.drawRoundedRect(
+                QRectF(
+                    x,
+                    rect.center().y() - height / 2,
+                    S(3),
+                    height,
+                ),
+                S(1.5),
+                S(1.5),
             )
 
-        p.restore()
+        painter.restore()
 
-    def _paint_key(self, p, key, rect, focused, flashing):
+    def _paint_key(
+        self,
+        painter,
+        key,
+        rect,
+        focused,
+        flashing,
+    ):
         kind = key.kind
 
         active = (
@@ -740,33 +1028,71 @@ class VirtualKeyboard(QWidget):
             or (kind == "sym" and self._symbols)
             or (kind == "show" and self._reveal)
         )
+
         caps = kind == "shift" and self._shift == 2
 
         if flashing:
-            fill, fg = theme.ACCENT, QColor(255, 255, 255)
+            fill = theme.ACCENT
+            foreground = QColor(255, 255, 255)
+
         elif focused:
-            fill, fg = QColor(255, 255, 255, 240), QColor(15, 15, 20)
+            fill = QColor(255, 255, 255, 240)
+            foreground = QColor(15, 15, 20)
+
         elif caps:
-            fill, fg = theme.ACCENT, QColor(255, 255, 255)
+            fill = theme.ACCENT
+            foreground = QColor(255, 255, 255)
+
         elif active:
-            fill, fg = theme.mix(theme.SURFACE_HI, theme.ACCENT, 0.55), theme.TEXT
+            fill = theme.mix(
+                theme.SURFACE_HI,
+                theme.ACCENT,
+                0.55,
+            )
+            foreground = theme.TEXT
+
         elif kind == "done":
-            fill, fg = theme.ACCENT, QColor(255, 255, 255)
+            fill = theme.ACCENT
+            foreground = QColor(255, 255, 255)
+
         else:
-            fill, fg = theme.SURFACE_HI, theme.TEXT
+            fill = theme.SURFACE_HI
+            foreground = theme.TEXT
 
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(fill)
-        p.drawRoundedRect(rect, S(14), S(14))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(fill)
 
-        # Caps-lock marker
+        painter.drawRoundedRect(
+            rect,
+            S(14),
+            S(14),
+        )
+
         if caps and not focused:
-            p.setBrush(QColor(255, 255, 255))
-            p.drawEllipse(
-                QRectF(rect.center().x() - S(4), rect.bottom() - S(16), S(8), S(8))
+            painter.setBrush(QColor(255, 255, 255))
+
+            painter.drawEllipse(
+                QRectF(
+                    rect.center().x() - S(4),
+                    rect.bottom() - S(16),
+                    S(8),
+                    S(8),
+                )
             )
 
         long_label = len(key.label) > 2
-        p.setPen(fg)
-        p.setFont(font(22 if long_label else 30, QFont.Weight.Medium))
-        p.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), key.label)
+
+        painter.setPen(foreground)
+
+        painter.setFont(
+            font(
+                22 if long_label else 30,
+                QFont.Weight.Medium,
+            )
+        )
+
+        painter.drawText(
+            rect,
+            int(Qt.AlignmentFlag.AlignCenter),
+            key.label,
+        )

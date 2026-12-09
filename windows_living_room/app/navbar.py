@@ -36,6 +36,7 @@ TABS = [
     "For you",
     "Music",
     "Library",
+    "Browser",
 ]
 
 # Index 0 is unused: tabs are 1..len(TABS), then the two icon buttons.
