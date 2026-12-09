@@ -63,7 +63,7 @@ from .theme import S, font
 DEFAULTS = {
     "ambient_enabled": True,
     "ambient_idle_minutes": 5,
-    "ambient_wallpaper_folder": "",     # empty = use movie backdrops from TMDB
+    "ambient_wallpaper_folder": "",     # empty = use Wikimedia Commons landscapes
     "ambient_city": "Nairobi",
     "ambient_calendar_url": "",         # an iCal (.ics) link; empty = no calendar card
     "ambient_news_feeds": [
@@ -630,6 +630,9 @@ class AmbientOverlay(QWidget):
         if self._opt("ambient_show_movie"):
             self._load_movie()
 
+        if not self._backdrops:
+            self._load_wallpapers()
+
     # --- weather (Open-Meteo, no key needed)
 
     def _load_weather(self):
@@ -787,30 +790,23 @@ class AmbientOverlay(QWidget):
         url = f"https://api.themoviedb.org/3/trending/movie/week?language={language}"
         headers = {}
 
-        if len(credential) > 40:        # v4 read-access token
+        if len(credential) > 40:
             headers["Authorization"] = "Bearer " + credential
-        else:                           # v3 API key
+        else:
             url += "&api_key=" + quote(credential)
 
         def got(data):
             results = [
-                m
-                for m in (_json(data) or {}).get("results", [])
-                if m.get("poster_path")
+                movie
+                for movie in (_json(data) or {}).get("results", [])
+                if movie.get("poster_path")
             ]
+
             if not results:
-                self._log("movie pick: TMDB returned nothing (check the API key)")
+                self._log("movie pick: TMDB returned nothing")
                 self._retry_soon()
                 return
 
-            self._backdrops = [
-                "https://image.tmdb.org/t/p/w1280" + m["backdrop_path"]
-                for m in results
-                if m.get("backdrop_path")
-            ]
-            random.shuffle(self._backdrops)
-
-            # One stable pick per day.
             movie = results[date.today().toordinal() % min(len(results), 10)]
 
             self._pick = {
@@ -824,13 +820,79 @@ class AmbientOverlay(QWidget):
                 self._got_poster,
             )
 
-            if self._wp_cur is None and self._wp_next is None:
-                self._advance_wallpaper()
-
             self._log(f"movie pick ok ({self._pick['title']})")
             self.update()
 
         self._get(url, got, headers)
+
+    def _load_wallpapers(self):
+        url = (
+            "https://commons.wikimedia.org/w/api.php"
+            "?action=query"
+            "&generator=categorymembers"
+            "&gcmtitle=Category:Landscape_photography"
+            "&gcmtype=file"
+            "&gcmnamespace=6"
+            "&prop=imageinfo"
+            "&iiprop=url%7Cextmetadata"
+            "&iiurlwidth=1920"
+            "&format=json"
+        )
+
+        def got(data):
+            payload = _json(data) or {}
+            pages = payload.get("query", {}).get("pages", {})
+
+            wallpapers = []
+            credits = {}
+
+            for page in pages.values():
+                image_info = page.get("imageinfo") or []
+                if not image_info:
+                    continue
+
+                info = image_info[0]
+                image_url = info.get("thumburl") or info.get("url")
+
+                if not image_url or not image_url.startswith("https://"):
+                    continue
+
+                metadata = info.get("extmetadata") or {}
+
+                def metadata_value(key):
+                    value = metadata.get(key, {}).get("value", "")
+
+                    value = re.sub(r"<[^>]*>", "", str(value))
+                    return html.unescape(value).strip()
+
+                artist = metadata_value("Artist") or "Unknown Author"
+                license_name = metadata_value("LicenseShortName") or "See source page"
+
+                source = info.get("descriptionurl", "")
+
+                wallpapers.append(image_url)
+                credits[image_url] = {
+                    "artist": artist,
+                    "license": license_name,
+                    "source": source,
+                }
+
+            if not wallpapers:
+                self._log("wallpapers: Wikimedia returned no usable images")
+                self._retry_soon()
+                return
+
+            import random
+            random.shuffle(wallpapers)
+
+            self._backdrops = wallpapers
+            self._wallpaper_credits = credits
+            self._wp_i = -1
+
+            self._log(f"wallpapers: loaded {len(wallpapers)} Wikimedia images")
+            self._advance_wallpaper()
+
+        self._get(url, got)
 
     def _got_poster(self, data):
         pix = QPixmap()
