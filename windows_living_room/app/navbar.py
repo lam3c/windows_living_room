@@ -36,6 +36,7 @@ TABS = [
     "For you",
     "Music",
     "Library",
+    "Live World",
     "Browser",
 ]
 

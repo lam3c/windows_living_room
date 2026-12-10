@@ -30,6 +30,7 @@ from .ambient import AmbientOverlay
 from .keyboard import VirtualKeyboard
 from .theme import S, font
 from .browser import BrowserPage
+from .live_world import LiveWorldPage
 
 
 K = Qt.Key
@@ -120,10 +121,13 @@ class MainWindow(QMainWindow):
         
         self.browser = BrowserPage(self.stack)
         
+        self.live_world = LiveWorldPage(self.stack)
+        
         self.pages = [
             self.home,
             self.music,
             self.library,
+            self.live_world,
             self.browser,
         ]
 
@@ -228,6 +232,9 @@ class MainWindow(QMainWindow):
     def showEvent(self, event):
         super().showEvent(event)
         self._place_nav()
+        
+        if hasattr(self, "live_world"):
+            self.live_world.shutdown()
 
     # ---------------------------------------------------------
     # Focus management
