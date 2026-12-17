@@ -1,4 +1,3 @@
-
 """Main window: page navigation, mouse input and embedded web apps."""
 
 from PySide6.QtCore import QEvent, QTimer, Qt
@@ -81,6 +80,9 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         if hasattr(self, "browser"):
             self.browser.shutdown()
+
+        if hasattr(self, "live_world"):
+            self.live_world.shutdown()
             
         super().closeEvent(event)
         
@@ -232,9 +234,6 @@ class MainWindow(QMainWindow):
     def showEvent(self, event):
         super().showEvent(event)
         self._place_nav()
-        
-        if hasattr(self, "live_world"):
-            self.live_world.shutdown()
 
     # ---------------------------------------------------------
     # Focus management
